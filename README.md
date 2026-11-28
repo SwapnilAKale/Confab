@@ -1,3 +1,6 @@
+<img width="800" height="450" alt="confab-demo" src="https://github.com/user-attachments/assets/a0814d77-a7bd-4976-89ed-00ff8ebbd08d" />
+
+
 # Confab
 
 Local, offline dictation for Windows, with spoken replies from your coding agent when you ask for them.
