@@ -24,3 +24,9 @@ assets/models-verified.json
 
 # Release build artifacts
 dist/
+
+# Benchmark audio & rendered post videos stay local
+bench/out/
+bench/post/*.wav
+bench/post/*.mp4
+*.mp4

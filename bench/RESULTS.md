@@ -168,17 +168,13 @@ A 60-item developer-text set (package names, function names, CLI flags, file pat
 
 ---
 
-## Follow-up 2: Noise-input shaping experiment (`bench/out/20261130-1749/`)
+## Negative result: Noise-input shaping (`bench/noise_shaping_exp.py`, run `20261130-1749`)
 
-### Noise injection & `f0` voicing check (no model files modified)
+We tested reducing nano's earphone hiss by shaping the white-noise input fed into `onnx/decoder.onnx` (without modifying any downloaded model files, verified bit-identical to `OnnxTTS.__call__` at `scale = 1.0` across all 10 sentences, identical `seed = 0`, 18 sentences = 10 bench + 8 fricative-heavy):
 
-- **Bit-identity check:** Reimplementing `OnnxTTS.synth` inside `src/nano-tts-worker.py` (calling `text_encoder`, `text_frames`, `decoder`, and `creak_jitter` directly so noise can be shaped before `decoder.onnx`) produced `0.0` max absolute difference (`np.array_equal == True`) on all 10 benchmark sentences at `scale = 1.0` / no shaping.
-- **`f0` unvoiced-frame distribution:** Across 5,124 frames (80 Hz) on the 10 benchmark sentences, unvoiced frames are not exact zeros (`f0 == 0`: `0.00%`); they cluster near zero in `[-1.87, +9.25] Hz` (`24.40%` of frames, with only `0.88%` in `(10, 50]` Hz and `73.32%` voiced speech in `101.6–312.4 Hz`). Variant (c) therefore gates on the decoder's own voicing threshold (`f0 > 10.0 Hz`), upsampled to 24 kHz with a 12.5 ms (`300`-sample) Hann crossfade so voiced/unvoiced transitions never click.
-- All 10 nano settings used the identical `seed = 0` noise draw (`af_heart`, normalized with `devText: true`) on 18 sentences (the 10 benchmark sentences + 8 fricative-heavy sentences covering `s`, `f`, `sh`, `th`, `voices`/`vices`, `noise`, `boy`). Confab's defaults remain unchanged (`noiseMode = "none"`, `noiseScale = 1.0`).
+- **Variants tested:** (a) global noise scale `0.8 / 0.6 / 0.4`; (b) zero-phase `2–8 kHz` band attenuation `−3 / −6 / −9 dB`; (c) voicing-gated `2–8 kHz` attenuation `−3 / −6 / −9 dB` applied only during voiced frames (`f0 > 10.0 Hz`, 12.5 ms Hann crossfade; `f0` inspection showed unvoiced frames in `[-1.87, +9.25] Hz` = `24.4%` of frames) while leaving unvoiced fricatives (`s`, `f`, `sh`, `th`) at full noise.
 
-### Spectral energy share, WER (all & fricative words), peak level, and clipping
-
-| Setting | 2–4 kHz % (×Kokoro) | 4–8 kHz % (×Kokoro) | 8–12 kHz % (×Kokoro) | 2–8 kHz ×Kokoro | All 18 WER (err/251) | Fricative-word WER (err/119) | Peak (dBFS) | Clipped |
+| Setting | 2–4 kHz % (×Kokoro) | 4–8 kHz % (×Kokoro) | 8–12 kHz % (×Kokoro) | 2–8 kHz ×Kokoro | All 18 WER (err/251) | Fricative WER (err/119) | Peak (dBFS) | Clipped |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **Kokoro-82M (6t)** | 1.27% (1.00×) | 0.88% (1.00×) | 1.67% (1.00×) | 1.00× | 1.99% (5) | 1.68% (2) | 0.508 (−5.9) | 0 |
 | **nano baseline (1.0)** | 2.48% (1.93×) | 1.40% (1.60×) | 2.01% (1.20×) | 1.79× | 1.20% (3) | 0.84% (1) | 0.691 (−3.2) | 0 |
@@ -187,16 +183,11 @@ A 60-item developer-text set (package names, function names, CLI flags, file pat
 | **(a) scale 0.4** | 1.86% (1.46×) | 0.48% (0.54×) | 0.51% (0.31×) | 1.08× | 1.20% (3) | 0.84% (1) | 0.465 (−6.6) | 0 |
 | **(b) 2–8 kHz −3 dB** | 2.09% (1.63×) | 0.85% (0.97×) | 2.03% (1.21×) | 1.36× | 1.20% (3) | 0.84% (1) | 0.685 (−3.3) | 0 |
 | **(b) 2–8 kHz −6 dB** | 1.89% (1.48×) | 0.57% (0.65×) | 2.04% (1.22×) | 1.14× | 1.20% (3) | 0.84% (1) | 0.680 (−3.4) | 0 |
-| **(b) 2–8 kHz −9 dB** | 1.79% (1.40×) | 0.43% (0.48×) | 2.04% (1.22×) | **1.02×** | 1.20% (3) | 0.84% (1) | 0.677 (−3.4) | 0 |
+| **(b) 2–8 kHz −9 dB** | 1.79% (1.40×) | 0.43% (0.48×) | 2.04% (1.22×) | 1.02× | 1.20% (3) | 0.84% (1) | 0.677 (−3.4) | 0 |
 | **(c) voiced 2–8 kHz −3 dB** | 2.14% (1.67×) | 0.97% (1.12×) | 2.03% (1.21×) | 1.44× | 1.20% (3) | 0.84% (1) | 0.685 (−3.3) | 0 |
 | **(c) voiced 2–8 kHz −6 dB** | 1.97% (1.54×) | 0.76% (0.87×) | 2.04% (1.21×) | 1.26× | 1.20% (3) | 0.84% (1) | 0.680 (−3.4) | 0 |
-| **(c) voiced 2–8 kHz −9 dB** | 1.89% (1.48×) | 0.65% (0.74×) | 2.04% (1.21×) | **1.17×** | 1.20% (3) | 0.84% (1) | 0.677 (−3.4) | 0 |
+| **(c) voiced 2–8 kHz −9 dB** | 1.89% (1.48×) | 0.65% (0.74×) | 2.04% (1.21×) | 1.17× | 1.20% (3) | 0.84% (1) | 0.677 (−3.4) | 0 |
 
-### Key takeaways & earphone listening pack
-
-- **Zero WER regression and zero clipping:** Every nano setting held `1.20%` overall WER (`3/251`, only `#1 tests→test` and `#2 reran→re-ran`) and `0.84%` fricative-word WER (`1/119`), with `0` clipped samples (`max peak ≤ 0.691`).
-- **Why `2–4 kHz` stays above Kokoro (~1.4×) even at −9 dB:** Most of nano's remaining `2–4 kHz` excess (`~1.7%` energy share) lives in the **harmonic pulse-train branch**, whereas `4–8 kHz` is dominated by the noise branch and drops cleanly from `1.60×` down to `0.48×` (`band_9db`) or `0.74×` (`voiced_9db`).
-- **Why spectral/voiced shaping beats global scaling:** Global scaling (`scale_0.4`) strips `8–12 kHz` down to `0.31×` Kokoro, whereas both `(b)` and `(c)` leave `8–12 kHz` untouched (`1.21–1.22×`).
-- **Shortlisted 2 settings (lowest 2–8 kHz energy with no WER increase, covering both (a)/(b) and (c)):** `band_9db` (`2–8 kHz` = `1.02×` Kokoro) and `voiced_9db` (`2–8 kHz` = `1.17×` Kokoro, unvoiced `s`/`f`/`sh`/`th` at full noise).
-- **Blind earphone listening pack:** `bench/out/20261130-1749/listening_pack/listening_pack_blind.wav` (`103.67 s`, Sentences #4, #11, #16 × randomized A/B/C/D for Kokoro, baseline nano, `band_9db`, `voiced_9db`), individual randomized WAVs `s1_A..D.wav`..`s3_A..D.wav`, unlabelled guide `listening_pack_blind.txt`, and separate answer key `listening_pack_key.txt`.
+- **Why it did not solve the hiss:** Although `4–8 kHz` energy fell from `1.60×` Kokoro to `0.48×` (`band_9db`) and `0.74×` (`voiced_9db`) with zero WER regression (`1.20%` overall, `0.84%` fricative) and zero clipping, **`2–4 kHz` floored at `1.79%` (`1.40×` Kokoro)** because most of the `2–4 kHz` excess originates in the **harmonic pulse-train branch**, which noise shaping cannot reach.
+- **Listening verdict & cleanup:** On earphones (blind listening pack `band_9db` and `voiced_9db` vs baseline nano and Kokoro), the noise-shaped variants gave **no audible improvement** over baseline nano. The noise-shaping code paths were therefore removed from `src/nano-tts-worker.py` (restoring direct `tts(...)` calls) and kept only inside `bench/noise_shaping_exp.py` as a documented negative result.
 

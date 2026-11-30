@@ -61,132 +61,7 @@ def load_onnx_tts(folder: str, threads: int):
     spec = importlib.util.spec_from_file_location("nano_onnx_tts", onnx_tts_path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod, mod.OnnxTTS(folder=folder, threads=threads), int(mod.SR)
-
-
-def build_band_gain_curve(n_samples: int, sample_rate: int, atten_db: float,
-                          low_hz: float = 2000.0, high_hz: float = 8000.0,
-                          taper_hz: float = 100.0) -> np.ndarray:
-    """Zero-phase rfft magnitude gain attenuating [low_hz, high_hz] by atten_db with smooth cosine edges."""
-    freqs = np.fft.rfftfreq(n_samples, d=1.0 / sample_rate)
-    gain = float(10.0 ** (-atten_db / 20.0))
-    H = np.ones_like(freqs, dtype=np.float64)
-    in_flat = (freqs >= low_hz + taper_hz) & (freqs <= high_hz - taper_hz)
-    H[in_flat] = gain
-    if taper_hz > 0.0:
-        lo_ramp = (freqs > low_hz - taper_hz) & (freqs < low_hz + taper_hz)
-        if np.any(lo_ramp):
-            t = (freqs[lo_ramp] - (low_hz - taper_hz)) / (2.0 * taper_hz)
-            H[lo_ramp] = 1.0 + (gain - 1.0) * 0.5 * (1.0 - np.cos(np.pi * t))
-        hi_ramp = (freqs > high_hz - taper_hz) & (freqs < high_hz + taper_hz)
-        if np.any(hi_ramp):
-            t = (freqs[hi_ramp] - (high_hz - taper_hz)) / (2.0 * taper_hz)
-            H[hi_ramp] = gain + (1.0 - gain) * 0.5 * (1.0 - np.cos(np.pi * t))
-    return H
-
-
-def voicing_mask_from_f0(f0_frames: np.ndarray, hop: int = 300,
-                         threshold_hz: float = 10.0, fade_samples: int = 300) -> np.ndarray:
-    """Convert 80 Hz f0 frames to a smooth [0, 1] sample-rate voicing mask (1 = voiced, 0 = unvoiced).
-
-    Uses the decoder's own voicing threshold (f0 > 10.0 Hz) and a short Hann crossfade
-    (default 300 samples = 12.5 ms at 24 kHz) so voiced/unvoiced transitions never click.
-    """
-    voiced = (np.asarray(f0_frames, dtype=np.float32) > threshold_hz).astype(np.float32)
-    sample_mask = np.repeat(voiced, hop)
-    if fade_samples <= 1 or len(sample_mask) == 0:
-        return sample_mask
-    k = int(fade_samples)
-    if k % 2 == 0:
-        k += 1
-    win = np.hanning(k).astype(np.float32)
-    win_sum = float(win.sum())
-    if win_sum > 0.0:
-        win /= win_sum
-    pad = k // 2
-    padded = np.pad(sample_mask, (pad, pad), mode="edge")
-    smooth = np.convolve(padded, win, mode="valid")
-    return np.clip(smooth, 0.0, 1.0).astype(np.float32)
-
-
-def shape_noise(raw_noise: np.ndarray, f0_frames: np.ndarray, sample_rate: int,
-                noise_mode: str = "none", noise_scale: float = 1.0,
-                noise_atten_db: float = 0.0, low_hz: float = 2000.0,
-                high_hz: float = 8000.0, fade_samples: int = 300) -> np.ndarray:
-    """Shape decoder noise input (shape (1, L), float32). Returns raw_noise untouched for baseline."""
-    if noise_mode in (None, "", "none") and float(noise_scale) == 1.0 and float(noise_atten_db) == 0.0:
-        return raw_noise
-    if noise_mode == "scale" or (noise_mode in (None, "", "none") and float(noise_scale) != 1.0):
-        scale = np.float32(noise_scale)
-        if scale == 1.0:
-            return raw_noise
-        return (raw_noise * scale).astype(np.float32)
-    if noise_mode in ("band", "voiced_band"):
-        atten = float(noise_atten_db)
-        if atten == 0.0:
-            return raw_noise
-        L = raw_noise.shape[1]
-        H = build_band_gain_curve(L, sample_rate, atten, low_hz=low_hz, high_hz=high_hz)
-        shaped_1d = np.fft.irfft(np.fft.rfft(raw_noise[0]) * H, n=L).astype(np.float32)
-        if noise_mode == "band":
-            return shaped_1d[None, :]
-        mask = voicing_mask_from_f0(f0_frames, hop=300, threshold_hz=10.0, fade_samples=fade_samples)
-        blended = ((1.0 - mask) * raw_noise[0] + mask * shaped_1d).astype(np.float32)
-        return blended[None, :]
-    raise ValueError(f"Unknown noise_mode: {noise_mode}")
-
-
-def synthesize_onnx(onnx_mod, tts, text: str, voice: str = "af_heart", speed: float = 1.0,
-                    seed: int = 0, sample_rate: int = 24000, noise_mode: str = "none",
-                    noise_scale: float = 1.0, noise_atten_db: float = 0.0) -> np.ndarray:
-    """Synthesize text via OnnxTTS sessions with optional noise shaping (bit-identical at baseline)."""
-    parts = []
-    for ids, tags, style in tts.processor(text, voice):
-        style_f32 = style.astype(np.float32)
-        h, feat, dur = tts.s["text_encoder"].run(
-            None,
-            {
-                "ids": np.array([ids]),
-                "tags": np.array([tags]),
-                "style": style_f32,
-                "speed": np.array([speed], np.float32),
-            },
-        )
-        asr, f0, en = tts.s["text_frames"].run(
-            None,
-            {
-                "hidden": h,
-                "feat": feat,
-                "dur": dur,
-                "style": style_f32,
-                "frames": np.zeros(int(dur.sum()), np.float32),
-            },
-        )
-        L = f0.shape[1] * 300
-        rng = np.random.default_rng(seed)
-        raw_noise = rng.standard_normal((1, L)).astype(np.float32)
-        noise = shape_noise(
-            raw_noise,
-            f0[0],
-            sample_rate=sample_rate,
-            noise_mode=noise_mode,
-            noise_scale=noise_scale,
-            noise_atten_db=noise_atten_db,
-        )
-        jitter = onnx_mod.creak_jitter(L, np.random.default_rng(1))[None]
-        y = tts.s["decoder"].run(
-            None,
-            {
-                "asr": asr,
-                "f0": f0,
-                "energy": en,
-                "style": style_f32,
-                "noise": noise,
-                "jitter": jitter,
-            },
-        )[0][0]
-        parts.append(y)
-    return np.concatenate(parts) if parts else np.zeros(0, np.float32)
+    return mod.OnnxTTS(folder=folder, threads=threads), int(mod.SR)
 
 
 def write_json(out, obj: dict) -> None:
@@ -215,12 +90,8 @@ def main() -> int:
     no_warmup = "--no-warmup" in sys.argv[4:]
 
     t_load0 = time.perf_counter()
-    onnx_mod, tts, sample_rate = load_onnx_tts(model_dir, threads=threads)
+    tts, sample_rate = load_onnx_tts(model_dir, threads=threads)
     onnx_load_ms = (time.perf_counter() - t_load0) * 1000.0
-
-    default_noise_mode = os.environ.get("CONFAB_NANO_NOISE_MODE", "none")
-    default_noise_scale = float(os.environ.get("CONFAB_NANO_NOISE_SCALE", "1.0"))
-    default_noise_atten_db = float(os.environ.get("CONFAB_NANO_NOISE_ATTEN_DB", "0.0"))
 
     # Initialize the English frontend (tokenizer, tagger, lexicons, espeak table, g2p)
     # and run a tiny warmup synthesis (mirroring speech-worker.cjs's generate(tts, 'Ready.'))
@@ -269,28 +140,11 @@ def main() -> int:
             voice = req.get("voice") or default_voice
             speed = float(req.get("speed", 1.0))
             seed = int(req.get("seed", 0))
-            noise_mode = req.get("noiseMode", default_noise_mode)
-            noise_scale = float(req.get("noiseScale", default_noise_scale))
-            noise_atten_db = float(req.get("noiseAttenDb", default_noise_atten_db))
             t0 = time.perf_counter()
             if text == "":
                 audio = np.zeros(480, dtype=np.float32)
             else:
-                audio = np.asarray(
-                    synthesize_onnx(
-                        onnx_mod,
-                        tts,
-                        text,
-                        voice=voice,
-                        speed=speed,
-                        seed=seed,
-                        sample_rate=sample_rate,
-                        noise_mode=noise_mode,
-                        noise_scale=noise_scale,
-                        noise_atten_db=noise_atten_db,
-                    ),
-                    dtype=np.float32,
-                )
+                audio = np.asarray(tts(text, voice=voice, speed=speed, seed=seed), dtype=np.float32)
             synth_ms = (time.perf_counter() - t0) * 1000.0
             pcm = np.ascontiguousarray(audio, dtype="<f4")
             write_json(

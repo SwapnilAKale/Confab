@@ -80,42 +80,21 @@ test('NanoOnnxSynthesizer synthesizes valid 24 kHz PCM16 WAV offline', {skip: !H
   assert.ok(wav.length > 44 + 2400, 'non-trivial audio generated');
 });
 
-test('nano worker noise-shaping is bit-identical at default (1.0) and shapes bands/voicing cleanly', {skip: !HAS_NANO_MODEL}, () => {
+test('nano worker output is bit-identical to OnnxTTS.__call__', {skip: !HAS_NANO_MODEL}, async t => {
   const {execFileSync} = require('node:child_process');
-  const script = `
-import importlib.util, numpy as np
-spec = importlib.util.spec_from_file_location('w', 'src/nano-tts-worker.py')
-w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
-mod, tts, sr = w.load_onnx_tts('assets/models/nano-edge-tts-standalone', 1)
-ref = tts('Six fresh fish shift.', 'af_heart', 1.0, 0)
-got = w.synthesize_onnx(mod, tts, 'Six fresh fish shift.', 'af_heart', 1.0, 0, sr)
-assert np.array_equal(ref, got), 'baseline not bit-identical'
-# Verify voicing_mask leaves unvoiced frames near 0 and voiced frames near 1 with smooth transitions
-f0 = np.array([-0.5]*10 + [180.0]*10 + [2.0]*10, dtype=np.float32)
-mask = w.voicing_mask_from_f0(f0, hop=300, threshold_hz=10.0, fade_samples=300)
-assert mask.shape == (9000,)
-assert float(mask[:2400].max()) == 0.0
-assert float(mask[3600:5400].min()) > 0.9999
-assert float(mask[6600:].max()) == 0.0
-# Verify band attenuation reduces 2-8 kHz energy in noise while keeping <1.8 kHz and >8.2 kHz close to 0 dB
-rng = np.random.default_rng(0)
-raw = rng.standard_normal((1, 24000)).astype(np.float32)
-shaped = w.shape_noise(raw, np.ones(80, np.float32)*200.0, 24000, noise_mode='band', noise_atten_db=6.0)
-f = np.fft.rfftfreq(24000, 1.0/24000)
-p_raw = np.abs(np.fft.rfft(raw[0]))**2
-p_sh = np.abs(np.fft.rfft(shaped[0]))**2
-r_lo = p_sh[(f>=100)&(f<=1800)].sum() / p_raw[(f>=100)&(f<=1800)].sum()
-r_mid = p_sh[(f>=2200)&(f<=7800)].sum() / p_raw[(f>=2200)&(f<=7800)].sum()
-r_hi = p_sh[(f>=8200)&(f<=11800)].sum() / p_raw[(f>=8200)&(f<=11800)].sum()
-assert 0.98 < r_lo < 1.02, r_lo
-assert 0.23 < r_mid < 0.27, r_mid  # -6 dB power ~ 0.251
-assert 0.98 < r_hi < 1.02, r_hi
-print('OK')
-`;
-  const out = execFileSync(process.env.CONFAB_PYTHON || 'python', ['-c', script], {
-    cwd: process.cwd(),
-    env: {...process.env, HF_HUB_OFFLINE: '1', PYTHONUTF8: '1'},
-    encoding: 'utf8',
-  });
-  assert.equal(out.trim(), 'OK');
+  const synth = createNanoSynthesizer({modelDir: NANO_MODEL_DIR, threads: 1, voice: 'af_heart'});
+  t.after(() => synth.close());
+  await synth.warmup();
+  const res = await synth._speakOne('Six fresh fish shift.');
+  const refBuf = execFileSync(
+    process.env.CONFAB_PYTHON || 'python',
+    [
+      '-c',
+      "import importlib.util, sys, numpy as np; spec=importlib.util.spec_from_file_location('m','assets/models/nano-edge-tts-standalone/onnx_tts.py'); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); y=m.OnnxTTS('assets/models/nano-edge-tts-standalone',threads=1)('Six fresh fish shift.','af_heart',1.0,0); sys.stdout.buffer.write(np.ascontiguousarray(y,dtype='<f4').tobytes())",
+    ],
+    {cwd: process.cwd(), env: {...process.env, HF_HUB_OFFLINE: '1', PYTHONUTF8: '1'}, maxBuffer: 16 * 1024 * 1024}
+  );
+  const gotBuf = Buffer.from(res.samples.buffer, res.samples.byteOffset, res.samples.byteLength);
+  assert.equal(gotBuf.length, refBuf.length, 'sample count must match OnnxTTS.__call__');
+  assert.equal(Buffer.compare(gotBuf, refBuf), 0, 'float32 samples must be bit-identical to OnnxTTS.__call__');
 });

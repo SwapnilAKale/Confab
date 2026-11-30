@@ -66,11 +66,103 @@ NANO_SETTINGS = [
 LISTENING_PACK_IDS = [4, 11, 16]
 
 
-def load_worker_module():
-    spec = importlib.util.spec_from_file_location("confab_nano_worker", str(ROOT / "src" / "nano-tts-worker.py"))
+def load_onnx_tts(folder: str, threads: int):
+    onnx_tts_path = os.path.join(folder, "onnx_tts.py")
+    spec = importlib.util.spec_from_file_location("nano_onnx_tts", onnx_tts_path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod
+    return mod, mod.OnnxTTS(folder=folder, threads=threads), int(mod.SR)
+
+
+def build_band_gain_curve(n_samples: int, sample_rate: int, atten_db: float,
+                          low_hz: float = 2000.0, high_hz: float = 8000.0,
+                          taper_hz: float = 100.0) -> np.ndarray:
+    freqs = np.fft.rfftfreq(n_samples, d=1.0 / sample_rate)
+    gain = float(10.0 ** (-atten_db / 20.0))
+    H = np.ones_like(freqs, dtype=np.float64)
+    in_flat = (freqs >= low_hz + taper_hz) & (freqs <= high_hz - taper_hz)
+    H[in_flat] = gain
+    if taper_hz > 0.0:
+        lo_ramp = (freqs > low_hz - taper_hz) & (freqs < low_hz + taper_hz)
+        if np.any(lo_ramp):
+            t = (freqs[lo_ramp] - (low_hz - taper_hz)) / (2.0 * taper_hz)
+            H[lo_ramp] = 1.0 + (gain - 1.0) * 0.5 * (1.0 - np.cos(np.pi * t))
+        hi_ramp = (freqs > high_hz - taper_hz) & (freqs < high_hz + taper_hz)
+        if np.any(hi_ramp):
+            t = (freqs[hi_ramp] - (high_hz - taper_hz)) / (2.0 * taper_hz)
+            H[hi_ramp] = gain + (1.0 - gain) * 0.5 * (1.0 - np.cos(np.pi * t))
+    return H
+
+
+def voicing_mask_from_f0(f0_frames: np.ndarray, hop: int = 300,
+                         threshold_hz: float = 10.0, fade_samples: int = 300) -> np.ndarray:
+    voiced = (np.asarray(f0_frames, dtype=np.float32) > threshold_hz).astype(np.float32)
+    sample_mask = np.repeat(voiced, hop)
+    if fade_samples <= 1 or len(sample_mask) == 0:
+        return sample_mask
+    k = int(fade_samples)
+    if k % 2 == 0:
+        k += 1
+    win = np.hanning(k).astype(np.float32)
+    win_sum = float(win.sum())
+    if win_sum > 0.0:
+        win /= win_sum
+    pad = k // 2
+    padded = np.pad(sample_mask, (pad, pad), mode="edge")
+    smooth = np.convolve(padded, win, mode="valid")
+    return np.clip(smooth, 0.0, 1.0).astype(np.float32)
+
+
+def shape_noise(raw_noise: np.ndarray, f0_frames: np.ndarray, sample_rate: int,
+                noise_mode: str = "none", noise_scale: float = 1.0,
+                noise_atten_db: float = 0.0, low_hz: float = 2000.0,
+                high_hz: float = 8000.0, fade_samples: int = 300) -> np.ndarray:
+    if noise_mode in (None, "", "none") and float(noise_scale) == 1.0 and float(noise_atten_db) == 0.0:
+        return raw_noise
+    if noise_mode == "scale" or (noise_mode in (None, "", "none") and float(noise_scale) != 1.0):
+        scale = np.float32(noise_scale)
+        return raw_noise if scale == 1.0 else (raw_noise * scale).astype(np.float32)
+    if noise_mode in ("band", "voiced_band"):
+        atten = float(noise_atten_db)
+        if atten == 0.0:
+            return raw_noise
+        L = raw_noise.shape[1]
+        H = build_band_gain_curve(L, sample_rate, atten, low_hz=low_hz, high_hz=high_hz)
+        shaped_1d = np.fft.irfft(np.fft.rfft(raw_noise[0]) * H, n=L).astype(np.float32)
+        if noise_mode == "band":
+            return shaped_1d[None, :]
+        mask = voicing_mask_from_f0(f0_frames, hop=300, threshold_hz=10.0, fade_samples=fade_samples)
+        return ((1.0 - mask) * raw_noise[0] + mask * shaped_1d).astype(np.float32)[None, :]
+    raise ValueError(f"Unknown noise_mode: {noise_mode}")
+
+
+def synthesize_onnx(onnx_mod, tts, text: str, voice: str = "af_heart", speed: float = 1.0,
+                    seed: int = 0, sample_rate: int = 24000, noise_mode: str = "none",
+                    noise_scale: float = 1.0, noise_atten_db: float = 0.0) -> np.ndarray:
+    parts = []
+    for ids, tags, style in tts.processor(text, voice):
+        style_f32 = style.astype(np.float32)
+        h, feat, dur = tts.s["text_encoder"].run(
+            None,
+            {"ids": np.array([ids]), "tags": np.array([tags]), "style": style_f32, "speed": np.array([speed], np.float32)},
+        )
+        asr, f0, en = tts.s["text_frames"].run(
+            None,
+            {"hidden": h, "feat": feat, "dur": dur, "style": style_f32, "frames": np.zeros(int(dur.sum()), np.float32)},
+        )
+        L = f0.shape[1] * 300
+        raw_noise = np.random.default_rng(seed).standard_normal((1, L)).astype(np.float32)
+        noise = shape_noise(
+            raw_noise, f0[0], sample_rate=sample_rate,
+            noise_mode=noise_mode, noise_scale=noise_scale, noise_atten_db=noise_atten_db,
+        )
+        jitter = onnx_mod.creak_jitter(L, np.random.default_rng(1))[None]
+        y = tts.s["decoder"].run(
+            None,
+            {"asr": asr, "f0": f0, "energy": en, "style": style_f32, "noise": noise, "jitter": jitter},
+        )[0][0]
+        parts.append(y)
+    return np.concatenate(parts) if parts else np.zeros(0, np.float32)
 
 
 def save_wav16(path: Path, y_f32: np.ndarray, sr: int = SR) -> None:
@@ -450,15 +542,14 @@ def main() -> int:
     for it, nt in zip(items, norm_texts):
         it["tts_input"] = nt
 
-    # 1) Load nano worker module & verify bit-identity on all 10 benchmark sentences FIRST
-    worker_mod = load_worker_module()
-    onnx_mod, tts, sr = worker_mod.load_onnx_tts(str(NANO_DIR), threads=1)
+    # 1) Load nano ONNX & verify bit-identity on all 10 benchmark sentences FIRST
+    onnx_mod, tts, sr = load_onnx_tts(str(NANO_DIR), threads=1)
     assert sr == SR
 
     identity_diffs = []
     for it in bench10:
         ref = tts(it["tts_input"], voice=VOICE, speed=1.0, seed=SEED)
-        got = worker_mod.synthesize_onnx(
+        got = synthesize_onnx(
             onnx_mod, tts, it["tts_input"], voice=VOICE, speed=1.0, seed=SEED,
             sample_rate=SR, noise_mode="none", noise_scale=1.0, noise_atten_db=0.0,
         )
@@ -517,7 +608,7 @@ def main() -> int:
         asr_list = []
         s_bands = {}
         for it in items:
-            y = worker_mod.synthesize_onnx(
+            y = synthesize_onnx(
                 onnx_mod, tts, it["tts_input"], voice=VOICE, speed=1.0, seed=SEED,
                 sample_rate=SR, noise_mode=cfg["noise_mode"],
                 noise_scale=cfg["noise_scale"], noise_atten_db=cfg["noise_atten_db"],
