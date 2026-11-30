@@ -1,0 +1,26 @@
+Confab Earphone Listening Pack — ANSWER KEY
+Settings included:
+  - kokoro: Kokoro-82M (sherpa-onnx, af_heart)
+  - baseline: nano-edge-tts baseline (noise scale 1.0)
+  - band_9db: nano 2-8 kHz -9 dB
+  - voiced_9db: nano voiced 2-8 kHz -9 dB
+
+Sentence 1 (#4, agent_reply): I updated src/pc/controller.cjs, and it now flushes the audio queue after 250 milliseconds. That removes the gap between units on replies with more than 3 sentences. You can rerun the benchmark now to confirm.
+  [00:00.000 - 00:16.950] Clip 1A = nano voiced 2-8 kHz -9 dB [voiced_9db]
+  [00:17.550 - 00:34.500] Clip 1B = nano-edge-tts baseline (noise scale 1.0) [baseline]
+  [00:35.100 - 00:52.050] Clip 1C = nano 2-8 kHz -9 dB [band_9db]
+  [00:52.650 - 01:07.727] Clip 1D = Kokoro-82M (sherpa-onnx, af_heart) [kokoro]
+
+Sentence 2 (#11, fricatives): Six fresh fish shift softly through shallow shadows.
+  [01:09.127 - 01:11.992] Clip 2A = Kokoro-82M (sherpa-onnx, af_heart) [kokoro]
+  [01:12.592 - 01:16.092] Clip 2B = nano-edge-tts baseline (noise scale 1.0) [baseline]
+  [01:16.692 - 01:20.192] Clip 2C = nano voiced 2-8 kHz -9 dB [voiced_9db]
+  [01:20.792 - 01:24.292] Clip 2D = nano 2-8 kHz -9 dB [band_9db]
+
+Sentence 3 (#16, fricatives): The boy noticed sharp hiss on voices, vices, and soft noise.
+  [01:25.692 - 01:29.197] Clip 3A = Kokoro-82M (sherpa-onnx, af_heart) [kokoro]
+  [01:29.796 - 01:34.022] Clip 3B = nano 2-8 kHz -9 dB [band_9db]
+  [01:34.621 - 01:38.847] Clip 3C = nano voiced 2-8 kHz -9 dB [voiced_9db]
+  [01:39.447 - 01:43.671] Clip 3D = nano-edge-tts baseline (noise scale 1.0) [baseline]
+
+Total duration: 103.671 s

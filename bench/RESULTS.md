@@ -165,3 +165,38 @@ A 60-item developer-text set (package names, function names, CLI flags, file pat
 1. **Brighter, buzzier high-mid and upper band (2–8 kHz overshoot and flutter):** Across all 10 sentences, nano's relative energy sits **+2.3 to +4.3 dB higher in 2–4 kHz** (mean `+3.08 dB`) and **+1.1 to +2.6 dB higher in 4–8 kHz** (mean `+1.88 dB`) than Kokoro's. This matches the model card's note that the harmonic-plus-noise post-filter overshoots 2–4 kHz contrast and introduces 4–8 kHz grain/flutter, giving `af_heart` a slightly thinner, more metallic edge on sibilants and sustained vowels.
 2. **Unlisted developer terms and consonant-cluster softening:** Without `espeak-ng`, words absent from the precomputed table fall back to a small `g2p_en` GRU, which mangled `onnxruntime` into `"on Crustment"` (vs Kokoro's recognizable `"Ongsruntime"`), and `nano_frontend.py`'s multi-dot number handler dropped the dots in `2.1.317` (`"21317"`). Acoustically, the 3.27M decoder also softened crisp plosives/sibilants enough for Parakeet to drop the plural `-s` in `"Done, tests pass."` (`"Done test pass."`) and mishear `"max_chunk_chars"` as `"max junk chars"`.
 3. **Slower pacing and prosody/accent drift:** Nano generated **13.4% more audio duration overall** for the same 10 sentences (`64.05 s` vs Kokoro's `56.46 s`, averaging `1.186×` per sentence) and stretched short replies most noticeably (`"Done, tests pass."` is `1.83 s` vs Kokoro's `1.29 s`, `+42%`; `"I fixed the null check..."` is `3.68 s` vs `2.77 s`, `+33%`). Combined with the model card's documented accent-placement drift on longer sentences, cadence feels slightly more drawn-out and less crisp than Kokoro-82M.
+
+---
+
+## Follow-up 2: Noise-input shaping experiment (`bench/out/20261130-1749/`)
+
+### Noise injection & `f0` voicing check (no model files modified)
+
+- **Bit-identity check:** Reimplementing `OnnxTTS.synth` inside `src/nano-tts-worker.py` (calling `text_encoder`, `text_frames`, `decoder`, and `creak_jitter` directly so noise can be shaped before `decoder.onnx`) produced `0.0` max absolute difference (`np.array_equal == True`) on all 10 benchmark sentences at `scale = 1.0` / no shaping.
+- **`f0` unvoiced-frame distribution:** Across 5,124 frames (80 Hz) on the 10 benchmark sentences, unvoiced frames are not exact zeros (`f0 == 0`: `0.00%`); they cluster near zero in `[-1.87, +9.25] Hz` (`24.40%` of frames, with only `0.88%` in `(10, 50]` Hz and `73.32%` voiced speech in `101.6–312.4 Hz`). Variant (c) therefore gates on the decoder's own voicing threshold (`f0 > 10.0 Hz`), upsampled to 24 kHz with a 12.5 ms (`300`-sample) Hann crossfade so voiced/unvoiced transitions never click.
+- All 10 nano settings used the identical `seed = 0` noise draw (`af_heart`, normalized with `devText: true`) on 18 sentences (the 10 benchmark sentences + 8 fricative-heavy sentences covering `s`, `f`, `sh`, `th`, `voices`/`vices`, `noise`, `boy`). Confab's defaults remain unchanged (`noiseMode = "none"`, `noiseScale = 1.0`).
+
+### Spectral energy share, WER (all & fricative words), peak level, and clipping
+
+| Setting | 2–4 kHz % (×Kokoro) | 4–8 kHz % (×Kokoro) | 8–12 kHz % (×Kokoro) | 2–8 kHz ×Kokoro | All 18 WER (err/251) | Fricative-word WER (err/119) | Peak (dBFS) | Clipped |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Kokoro-82M (6t)** | 1.27% (1.00×) | 0.88% (1.00×) | 1.67% (1.00×) | 1.00× | 1.99% (5) | 1.68% (2) | 0.508 (−5.9) | 0 |
+| **nano baseline (1.0)** | 2.48% (1.93×) | 1.40% (1.60×) | 2.01% (1.20×) | 1.79× | 1.20% (3) | 0.84% (1) | 0.691 (−3.2) | 0 |
+| **(a) scale 0.8** | 2.22% (1.73×) | 1.01% (1.16×) | 1.39% (0.83×) | 1.50× | 1.20% (3) | 0.84% (1) | 0.591 (−4.6) | 0 |
+| **(a) scale 0.6** | 2.02% (1.57×) | 0.70% (0.80×) | 0.89% (0.53×) | 1.26× | 1.20% (3) | 0.84% (1) | 0.495 (−6.1) | 0 |
+| **(a) scale 0.4** | 1.86% (1.46×) | 0.48% (0.54×) | 0.51% (0.31×) | 1.08× | 1.20% (3) | 0.84% (1) | 0.465 (−6.6) | 0 |
+| **(b) 2–8 kHz −3 dB** | 2.09% (1.63×) | 0.85% (0.97×) | 2.03% (1.21×) | 1.36× | 1.20% (3) | 0.84% (1) | 0.685 (−3.3) | 0 |
+| **(b) 2–8 kHz −6 dB** | 1.89% (1.48×) | 0.57% (0.65×) | 2.04% (1.22×) | 1.14× | 1.20% (3) | 0.84% (1) | 0.680 (−3.4) | 0 |
+| **(b) 2–8 kHz −9 dB** | 1.79% (1.40×) | 0.43% (0.48×) | 2.04% (1.22×) | **1.02×** | 1.20% (3) | 0.84% (1) | 0.677 (−3.4) | 0 |
+| **(c) voiced 2–8 kHz −3 dB** | 2.14% (1.67×) | 0.97% (1.12×) | 2.03% (1.21×) | 1.44× | 1.20% (3) | 0.84% (1) | 0.685 (−3.3) | 0 |
+| **(c) voiced 2–8 kHz −6 dB** | 1.97% (1.54×) | 0.76% (0.87×) | 2.04% (1.21×) | 1.26× | 1.20% (3) | 0.84% (1) | 0.680 (−3.4) | 0 |
+| **(c) voiced 2–8 kHz −9 dB** | 1.89% (1.48×) | 0.65% (0.74×) | 2.04% (1.21×) | **1.17×** | 1.20% (3) | 0.84% (1) | 0.677 (−3.4) | 0 |
+
+### Key takeaways & earphone listening pack
+
+- **Zero WER regression and zero clipping:** Every nano setting held `1.20%` overall WER (`3/251`, only `#1 tests→test` and `#2 reran→re-ran`) and `0.84%` fricative-word WER (`1/119`), with `0` clipped samples (`max peak ≤ 0.691`).
+- **Why `2–4 kHz` stays above Kokoro (~1.4×) even at −9 dB:** Most of nano's remaining `2–4 kHz` excess (`~1.7%` energy share) lives in the **harmonic pulse-train branch**, whereas `4–8 kHz` is dominated by the noise branch and drops cleanly from `1.60×` down to `0.48×` (`band_9db`) or `0.74×` (`voiced_9db`).
+- **Why spectral/voiced shaping beats global scaling:** Global scaling (`scale_0.4`) strips `8–12 kHz` down to `0.31×` Kokoro, whereas both `(b)` and `(c)` leave `8–12 kHz` untouched (`1.21–1.22×`).
+- **Shortlisted 2 settings (lowest 2–8 kHz energy with no WER increase, covering both (a)/(b) and (c)):** `band_9db` (`2–8 kHz` = `1.02×` Kokoro) and `voiced_9db` (`2–8 kHz` = `1.17×` Kokoro, unvoiced `s`/`f`/`sh`/`th` at full noise).
+- **Blind earphone listening pack:** `bench/out/20261130-1749/listening_pack/listening_pack_blind.wav` (`103.67 s`, Sentences #4, #11, #16 × randomized A/B/C/D for Kokoro, baseline nano, `band_9db`, `voiced_9db`), individual randomized WAVs `s1_A..D.wav`..`s3_A..D.wav`, unlabelled guide `listening_pack_blind.txt`, and separate answer key `listening_pack_key.txt`.
+

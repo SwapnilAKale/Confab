@@ -1,0 +1,25 @@
+Confab Earphone Listening Pack — Blind Comparison (24 kHz mono PCM16, voice: af_heart)
+Engines/settings per sentence (4 versions, randomized order per sentence): A, B, C, D
+Gap within a sentence group: 0.6 s. Gap between sentences: 1.4 s.
+Individual randomized WAVs are also saved in this folder (s<n>_<letter>.wav).
+Answer key is in listening_pack_key.txt (do not open before listening).
+
+Sentence 1 (#4, agent_reply): I updated src/pc/controller.cjs, and it now flushes the audio queue after 250 milliseconds. That removes the gap between units on replies with more than 3 sentences. You can rerun the benchmark now to confirm.
+  [00:00.000 - 00:16.950] Clip 1A  (file: s1_A.wav)
+  [00:17.550 - 00:34.500] Clip 1B  (file: s1_B.wav)
+  [00:35.100 - 00:52.050] Clip 1C  (file: s1_C.wav)
+  [00:52.650 - 01:07.727] Clip 1D  (file: s1_D.wav)
+
+Sentence 2 (#11, fricatives): Six fresh fish shift softly through shallow shadows.
+  [01:09.127 - 01:11.992] Clip 2A  (file: s2_A.wav)
+  [01:12.592 - 01:16.092] Clip 2B  (file: s2_B.wav)
+  [01:16.692 - 01:20.192] Clip 2C  (file: s2_C.wav)
+  [01:20.792 - 01:24.292] Clip 2D  (file: s2_D.wav)
+
+Sentence 3 (#16, fricatives): The boy noticed sharp hiss on voices, vices, and soft noise.
+  [01:25.692 - 01:29.197] Clip 3A  (file: s3_A.wav)
+  [01:29.796 - 01:34.022] Clip 3B  (file: s3_B.wav)
+  [01:34.621 - 01:38.847] Clip 3C  (file: s3_C.wav)
+  [01:39.447 - 01:43.671] Clip 3D  (file: s3_D.wav)
+
+Total duration: 103.671 s
