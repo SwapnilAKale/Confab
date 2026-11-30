@@ -1,0 +1,38 @@
+[
+  {"id": 1, "category": "package_names", "text": "Upgraded onnxruntime to fix the thread pool warning.", "spoken_reference": "Upgraded O N N X runtime to fix the thread pool warning."},
+  {"id": 2, "category": "package_names", "text": "Installed safetensors and sentencepiece for model loading.", "spoken_reference": "Installed safe tensors and sentence piece for model loading."},
+  {"id": 3, "category": "package_names", "text": "Added huggingface_hub and tree-sitter to the workspace.", "spoken_reference": "Added hugging face hub and tree sitter to the workspace."},
+  {"id": 4, "category": "package_names", "text": "Updated fasthttp and libuv to resolve the socket timeout.", "spoken_reference": "Updated fast H T T P and lib U V to resolve the socket timeout."},
+  {"id": 5, "category": "package_names", "text": "Replaced jsonschema with flatbuffers in the serializer.", "spoken_reference": "Replaced json schema with flat buffers in the serializer."},
+
+  {"id": 6, "category": "function_names", "text": "Renamed parse_audio_chunk to decode_pcm_frame in the worker.", "spoken_reference": "Renamed parse audio chunk to decode P C M frame in the worker."},
+  {"id": 7, "category": "function_names", "text": "Call buildSpeechUnits before calling flushAudioQueue.", "spoken_reference": "Call build speech units before calling flush audio queue."},
+  {"id": 8, "category": "function_names", "text": "The HttpClientV2 class wraps retryWithBackoff.", "spoken_reference": "The H T T P client V two class wraps retry with back off."},
+  {"id": 9, "category": "function_names", "text": "Check config.ttsEngine and audio.sampleRate at startup.", "spoken_reference": "Check config dot T T S engine and audio dot sample rate at startup."},
+  {"id": 10, "category": "function_names", "text": "Set max_chunk_chars to 160 in sync_worker_state.", "spoken_reference": "Set max chunk chars to one hundred sixty in sync worker state."},
+
+  {"id": 11, "category": "cli_flags", "text": "Rerun the build with --no-cache and --max-workers=4.", "spoken_reference": "Rerun the build with no cache and max workers equals four."},
+  {"id": 12, "category": "cli_flags", "text": "Pass --output-format=json and --log-level=debug to the runner.", "spoken_reference": "Pass output format equals json and log level equals debug to the runner."},
+  {"id": 13, "category": "cli_flags", "text": "Invoke the script with --dry-run and --strict-mode enabled.", "spoken_reference": "Invoke the script with dry run and strict mode enabled."},
+  {"id": 14, "category": "cli_flags", "text": "Use --intra-op-threads=1 instead of --use-cuda.", "spoken_reference": "Use intra op threads equals one instead of use cuda."},
+
+  {"id": 15, "category": "file_paths", "text": "Updated src/pc/controller.cjs to flush the audio queue.", "spoken_reference": "Updated S R C slash P C slash controller dot C J S to flush the audio queue."},
+  {"id": 16, "category": "file_paths", "text": "Wrote the metrics to bench/out/summary.json.", "spoken_reference": "Wrote the metrics to bench slash out slash summary dot json."},
+  {"id": 17, "category": "file_paths", "text": "Edited scripts/install-resident.ps1 for the startup hook.", "spoken_reference": "Edited scripts slash install resident dot P S one for the startup hook."},
+  {"id": 18, "category": "file_paths", "text": "Checked assets/models/silero_vad.onnx on disk.", "spoken_reference": "Checked assets slash models slash silero V A D dot O N N X on disk."},
+
+  {"id": 19, "category": "versions", "text": "Pinned release 2.1.317 before running the benchmark.", "spoken_reference": "Pinned release two point one point three hundred seventeen before running the benchmark."},
+  {"id": 20, "category": "versions", "text": "Upgraded Node from v22.11.0 to v24.14.0.", "spoken_reference": "Upgraded Node from version twenty two point eleven point zero to version twenty four point fourteen point zero."},
+  {"id": 21, "category": "versions", "text": "Tested schema 0.8.0 against runtime 1.13.7.", "spoken_reference": "Tested schema zero point eight point zero against runtime one point thirteen point seven."},
+  {"id": 22, "category": "versions", "text": "Bumped package version to 3.12.8-rc1.", "spoken_reference": "Bumped package version to three point twelve point eight R C one."},
+
+  {"id": 23, "category": "env_vars", "text": "Set HF_HUB_OFFLINE to 1 before spawning the worker.", "spoken_reference": "Set H F hub offline to one before spawning the worker."},
+  {"id": 24, "category": "env_vars", "text": "Export PYTHONUTF8 and CONFAB_TTS_THREADS in the shell.", "spoken_reference": "Export python U T F eight and confab T T S threads in the shell."},
+  {"id": 25, "category": "env_vars", "text": "Cleared NODE_ENV and HTTP_PROXY from the child process.", "spoken_reference": "Cleared node E N V and H T T P proxy from the child process."},
+  {"id": 26, "category": "env_vars", "text": "Check LOCALAPPDATA before writing the profile token.", "spoken_reference": "Check local app data before writing the profile token."},
+
+  {"id": 27, "category": "acronyms", "text": "The CLI reads JSONL logs and reports WER over HTTP.", "spoken_reference": "The C L I reads J S O N L logs and reports W E R over H T T P."},
+  {"id": 28, "category": "acronyms", "text": "The ASR worker decodes PCM frames with low RTF on CPU.", "spoken_reference": "The A S R worker decodes P C M frames with low R T F on C P U."},
+  {"id": 29, "category": "acronyms", "text": "Both IPC and TLS checks passed in the SDK test.", "spoken_reference": "Both I P C and T L S checks passed in the S D K test."},
+  {"id": 30, "category": "acronyms", "text": "Verified TTS and VAD latency over local gRPC.", "spoken_reference": "Verified T T S and V A D latency over local G R P C."}
+]

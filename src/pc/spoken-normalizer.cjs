@@ -170,7 +170,7 @@ function minutesSeconds(m, s, secondsWord) {
   return plural(M, 'minute') + ' ' + (S < 10 || secondsWord ? plural(S, 'second') : cardinal(String(S)));
 }
 function hoursMinutesSeconds(h, m, s) { return [[h, 'hour'], [m, 'minute'], [s, 'second']].filter(([v]) => +v).map(([v, w]) => plural(v, w)).join(' ') || 'zero seconds'; }
-function normalize(input, {dateOrder = 'dmy'} = {}) {
+function normalize(input, {dateOrder = 'dmy', devText = false, lexicon, frontendDir} = {}) {
   let text = String(input)
     // Typographic variants: non-breaking and figure hyphens, minus sign, narrow and non-breaking spaces.
     .replace(/[‐‑‒]/g, '-').replace(/−/g, '-').replace(/[   ]/g, ' ');
@@ -184,6 +184,7 @@ function normalize(input, {dateOrder = 'dmy'} = {}) {
     if (!validDate(month, day)) return null;
     return first === 'dmy' ? 'the ' + ordinal(day) + ' of ' + MONTHS[month - 1] + (y ? ' ' + shortYear(y) : '') : datePhrase(month, day, y);
   };
+  if (devText) text = require('./dev-text.cjs').normalizeDevText(text, {lexicon, frontendDir});
   text = developer(text);
   for (const [pattern, spoken] of ABBREVIATIONS) text = text.replace(pattern, spoken);
   text = text.replace(/\band\/or\b/gi, 'and or');
@@ -271,8 +272,17 @@ function normalize(input, {dateOrder = 'dmy'} = {}) {
 
 // Same interface as the NeMo worker client (load, normalize, close), so the speech engine can use either.
 class NodeNormalizer {
-  load() { return Promise.resolve(); }
-  normalize(text, options) { return Promise.resolve(normalize(text, options)); }
+  constructor({devText = false, frontendDir} = {}) {
+    this.devText = devText === true;
+    this.frontendDir = frontendDir;
+  }
+  load() {
+    if (this.devText) require('./dev-text.cjs').loadLexicon(this.frontendDir);
+    return Promise.resolve();
+  }
+  normalize(text, options) {
+    return Promise.resolve(normalize(text, {devText: this.devText, frontendDir: this.frontendDir, ...options}));
+  }
   close() {}
 }
 

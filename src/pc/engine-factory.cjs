@@ -19,12 +19,14 @@ function makeEngine(root,{profile,tts_engine}={}){
  const speech={ttsThreads:6,...profileSpeech(profile)};
  if(speech.modelRoot)speech.modelRoot=path.resolve(root,speech.modelRoot);
  const ttsEngine=resolveTtsEngine(profile,speech,{tts_engine});
+ const modelRoot=speech.modelRoot||path.resolve(__dirname,'../../assets/models');
+ const frontendDir=path.join(speech.nanoModelDir?path.resolve(root,speech.nanoModelDir):path.join(modelRoot,'nano-edge-tts-standalone'),'frontend');
+ const devText=speech.devText!==false;
  if(speech.ttsModule)speech.synthesizer=require(path.resolve(root,speech.ttsModule)).createSynthesizer(speech.ttsOptions||{});
  else if(ttsEngine==='nano'){
-  const modelRoot=speech.modelRoot||path.resolve(__dirname,'../../assets/models');
   speech.synthesizer=require('../nano-tts.cjs').createNanoSynthesizer({modelRoot,modelDir:speech.nanoModelDir?path.resolve(root,speech.nanoModelDir):undefined,threads:speech.ttsThreads,voice:speech.voice||'af_heart',speed:speech.speed});
  }
- const engine=new(require('../service/native-engine.cjs').NativeSpeechEngine)({...speech,vad:profile?require('./profile.cjs').settings(profile).vad:undefined,normalizer:new NodeNormalizer(),optionalNormalizer:true});
+ const engine=new(require('../service/native-engine.cjs').NativeSpeechEngine)({...speech,vad:profile?require('./profile.cjs').settings(profile).vad:undefined,normalizer:new NodeNormalizer({devText,frontendDir}),optionalNormalizer:true});
  engine.ttsEngine=ttsEngine;
  return engine;
 }

@@ -108,11 +108,55 @@ Ran Confab's resident service (`src/pc/resident.cjs` + `makeEngine`) with `tts_e
 
 ## Audio outputs
 
-- Individual 24 kHz mono PCM16 WAVs:
+- Individual 24 kHz mono PCM16 WAVs (regenerated with the dev-text normalizer enabled):
   - `bench/out/kokoro/1.wav` .. `bench/out/kokoro/10.wav`
   - `bench/out/nano/1.wav` .. `bench/out/nano/10.wav`
-- Side-by-side clip (`58.33 s`): `bench/out/side_by_side.wav` (Sentences #4, #5, #8; each plays Kokoro → 0.5 s gap → nano ONNX, with 1.0 s between pairs).
-- Video timestamp & label sheet: `bench/out/side_by_side.txt`.
+- Labelled side-by-side clip: `bench/out/side_by_side.wav` (Sentences #4, #5, #8; each plays Kokoro → 0.5 s gap → nano ONNX, 1.0 s between pairs), timestamps in `bench/out/side_by_side.txt`.
+- Unlabelled blind side-by-side clip: `bench/out/side_by_side_blind.wav` (engine order randomized per sentence), public Clip A/B timestamps in `bench/out/side_by_side_blind.txt`, separate answer key in `bench/out/side_by_side_blind_key.txt`.
+
+---
+
+## Follow-up: General developer-text normalizer (`src/pc/dev-text.cjs`)
+
+### Root cause & fix (no per-word hardcoding)
+
+In Confab's live path (`PcController` → `NativeSpeechEngine` → `NodeNormalizer`), text already passed through `reply-text.cjs` and `spoken-normalizer.cjs` before reaching either Kokoro or nano (which is why dotted versions like `2.1.317` and paths worked in the live test while raw-text benchmarking exposed them). However, `spoken-normalizer.cjs` left OOV compound identifiers unsplit (falling through to nano's `g2p_en` GRU, e.g. `onnxruntime` → `"on Crustment"`), turned `_` into literal `" underscore "`, only handled 10 hardcoded file extensions, and did not split CLI flags or all acronym/digit boundaries.
+
+`src/pc/dev-text.cjs` adds three general, lexicon-driven rules (zero hardcoded words):
+
+1. **Structural splitting:** CLI flags (`--max-workers=4` → `max workers equals four`), paths (`/` and `\`), dotted identifiers (`foo.bar` → `foo dot bar`), `snake_case`, `kebab-case`, `camelCase`/`PascalCase`/acronym-word boundaries (`HttpClientV2` → `H-T-T-P client V two`, `gRPC` → `G-R-P-C`), semver prereleases (`3.12.8-rc1`), and letter/digit boundaries.
+2. **Dictionary DP word segmentation:** Any remaining token not in nano's own lexicon (`frontend/lexicon-us.tsv.gz` + `frontend/espeak-us.tsv.gz`) is segmented via dynamic programming (fewest pieces, preferring lowercase `gold` > `silver` ≥ 4 > acronym-shaped `espeak` and longer words), guarded so regular English derivations (`serializer`) and non-compound OOV words (`cuda`, `intra`, `silero`) are not over-split. Example without hardcoding: `onnxruntime` → `onnx` + `runtime` → `O-N-N-X runtime`.
+3. **Acronym spelling:** Remaining non-lexicon acronym-shaped pieces (vowelless, 2-letter OOV, non-CVC 3-letter OOV, ≤1-vowel 4–5-letter OOV, or originally ALL-CAPS tokens not in lowercase `gold`) are formatted as hyphen-joined uppercase letters (`O-N-N-X`, `V-A-D`, `C-L-I`, `A-S-R`). Hyphen joining avoids the lone-`"A"` schwa bug where spaced `"V A D"` caused both Kokoro and nano to say `"via D"`.
+
+### Before / after WER (Parakeet TDT 0.6B v2 against expected spoken form)
+
+A 60-item developer-text set (package names, function names, CLI flags, file paths, versions, env vars, acronyms) was created and split into **30 dev items** (`bench/dev_text_dev.json`) and **30 held-out items** (`bench/dev_text_heldout.json`) *before* writing any rules. Rules were iterated on the 30 dev items only, then evaluated **once** on the 30 held-out items plus the 10 benchmark sentences.
+
+| Dataset | Engine | Raw text WER | Before (old normalizer) | After (general dev-text rules) |
+|---|---|---:|---:|---:|
+| **Dev (30 items, 329 words)** | Kokoro (6t) | 9.12% (30/329) | 13.37% (44/329) | **1.82%** (6/329) |
+| **Dev (30 items, 329 words)** | nano ONNX (1t) | 17.33% (57/329) | 14.59% (48/329) | **2.74%** (9/329) |
+| **Held-out (30 items, 329 words, evaluated once)** | Kokoro (6t) | 7.60% (25/329) | 10.94% (36/329) | **6.08%** (20/329) |
+| **Held-out (30 items, 329 words, evaluated once)** | nano ONNX (1t) | 17.93% (59/329) | 15.50% (51/329) | **6.08%** (20/329) |
+| **10 bench sentences (175 words)** | Kokoro (6t) | 3.43% (6/175) | 11.43% (20/175) | **2.29%** (4/175) |
+| **10 bench sentences (175 words)** | nano ONNX (1t) | 7.43% (13/175) | 10.86% (19/175) | **1.71%** (3/175) |
+
+- On the untouched held-out set, nano's WER dropped from **17.93% (raw) / 15.50% (before) → 6.08% (after)**, matching Kokoro (`6.08%`) exactly (`0.00%` on `function_names` and `cli_flags` for both engines; nano `package_names` dropped from `30.8%` to `11.5%`).
+- On the 10 benchmark sentences, both engines dropped to **0.00% (0/57)** on the `code_ish` category.
+- **Kokoro decision:** Because Kokoro's WER improved on every split (dev `13.37% → 1.82%`, held-out `10.94% → 6.08%`, bench-10 `11.43% → 2.29%`, and lower than raw on all three), `devText: true` is enabled in `src/pc/engine-factory.cjs` for both `nano` and `kokoro`.
+
+### Honest list of remaining failures (not fixable by per-word hacks)
+
+1. **Acoustic / pronunciation drops (text rules cannot fix):**
+   - Nano still drops weak final `-s`/`-ed` consonants in places: `"Done, tests pass."` → `"Done test pass."` (bench #1), `"Copied"` → `"Copy"` (#46), `"Passed"` → `"Pass"` (#54), `"Cached"` → `"Cache"` (#58), `"wheel"` → `"Wheels"` (#51).
+   - Kokoro shows similar occasional acoustic slips: `"Switched"` → `"Switch"` (#34), `"Tagged"` → `"Tag"` (#52), `"docs"` → `"doc"` (#46), `"rows"` → `"ROS"` (#59), `"vices"` → `"voices"` (bench #9), `"noise"` → `"nyes"` (bench #10).
+2. **Held-out rule edge cases (reported unedited after the single held-out run):**
+   - `keytar` and `esbuild` (#35) already existed in `espeak-us.tsv.gz`, so DP did not split them and both engines mispronounced them (`"Keter"`/`"Kitar"`, `"S-Build"`/`"Swold"`).
+   - In `var/cache/build_state.db` (#48), lowercase `var` was absent from both lexicons and spelled `V-A-R`, while `db` matched `dB` in `lexicon-us` so it stayed `db`.
+   - All-caps pronounceable tokens absent from lowercase `gold` (`CUDA`, `GITHUB`, `NUM`, `YAML`) were spelled out (`C-U-D-A`, `G-I-T-H-U-B`, `N-U-M`, `Y-A-M-L`); Parakeet still recognized `CUDA` and `GITHUB` cleanly, but tripped on `O-M-P N-U-M` (`"OMPNUM"`) and `Y-A-M-L` (`"YML"` on Kokoro).
+3. **ASR / scoring orthographic quirks (not TTS errors):**
+   - Parakeet writes compound/hyphenated forms differently from spaced references even when pronounced clearly: `Watchdog` vs `watch dog` (#34), `Backtrace` vs `back trace` (#53), `Workspace` vs `work space` (#55), `buildstate` vs `build state` (#48), `re-ran` vs `reran` (bench #2).
+   - On held-out #57 (`"before opening a TCP stream"`), both Kokoro and nano produced exact transcripts, but the scorer's single-letter merger joined the article `"a"` with `"T C P"` (`"atcp"`), accounting for 2 of the 20 reported errors on both engines (true held-out WER excluding that scorer artifact is `18/329 = 5.47%` for both).
 
 ---
 

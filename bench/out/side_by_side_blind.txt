@@ -1,0 +1,17 @@
+Confab TTS Blind Side-by-Side Comparison (24 kHz mono PCM16, voice: af_heart)
+Engine order (Clip A vs Clip B) is randomized per sentence. Gap within pair: 0.5 s; between pairs: 1.0 s.
+See side_by_side_blind_key.txt for the answer key.
+
+Pair 1 — Sentence #4 (agent_reply): I updated src/pc/controller.cjs, and it now flushes the audio queue after 250 milliseconds. That removes the gap between units on replies with more than 3 sentences. You can rerun the benchmark now to confirm.
+  [00:00.000 - 00:16.950] Clip 1A
+  [00:17.450 - 00:32.514] Clip 1B
+
+Pair 2 — Sentence #5 (code_ish): Upgraded onnxruntime to version 2.1.317 and renamed parse_audio_chunk to decode_pcm_frame.
+  [00:33.514 - 00:42.445] Clip 2A
+  [00:42.945 - 00:52.745] Clip 2B
+
+Pair 3 — Sentence #8 (hard_sounds): The boy heard a sharp noise outside while testing two different voices.
+  [00:53.745 - 00:57.330] Clip 3A
+  [00:57.830 - 01:02.455] Clip 3B
+
+Total duration: 62.455 s

@@ -1,0 +1,38 @@
+[
+  {"id": 31, "category": "package_names", "text": "Installed soundfile and filelock for offline audio caching.", "spoken_reference": "Installed sound file and file lock for offline audio caching."},
+  {"id": 32, "category": "package_names", "text": "Added torchvision and chromadb to the test container.", "spoken_reference": "Added torch vision and chroma D B to the test container."},
+  {"id": 33, "category": "package_names", "text": "Updated sqlparse and websockets in the backend lockfile.", "spoken_reference": "Updated S Q L parse and web sockets in the backend lock file."},
+  {"id": 34, "category": "package_names", "text": "Switched from watchdog to libcurl for the health probe.", "spoken_reference": "Switched from watch dog to lib curl for the health probe."},
+  {"id": 35, "category": "package_names", "text": "Built keytar and esbuild for the desktop bundle.", "spoken_reference": "Built key tar and E S build for the desktop bundle."},
+
+  {"id": 36, "category": "function_names", "text": "Refactored load_voice_pack and trim_silence_tail.", "spoken_reference": "Refactored load voice pack and trim silence tail."},
+  {"id": 37, "category": "function_names", "text": "Exported StreamDecoderV3 from renderAudioBlock.", "spoken_reference": "Exported stream decoder V three from render audio block."},
+  {"id": 38, "category": "function_names", "text": "The TcpSocketPool handles reconnectOnDrop cleanly.", "spoken_reference": "The T C P socket pool handles reconnect on drop cleanly."},
+  {"id": 39, "category": "function_names", "text": "Read session.authToken and worker.pidFile on boot.", "spoken_reference": "Read session dot auth token and worker dot P I D file on boot."},
+  {"id": 40, "category": "function_names", "text": "Pass batch_size_limit into encode_utf8_stream.", "spoken_reference": "Pass batch size limit into encode U T F eight stream."},
+
+  {"id": 41, "category": "cli_flags", "text": "Run the check with --fail-fast and --retry-count=3.", "spoken_reference": "Run the check with fail fast and retry count equals three."},
+  {"id": 42, "category": "cli_flags", "text": "Pass --skip-install and --target-arch=x64 to the bundler.", "spoken_reference": "Pass skip install and target arch equals X sixty four to the bundler."},
+  {"id": 43, "category": "cli_flags", "text": "Start the server with --read-only and --bind-port=8080.", "spoken_reference": "Start the server with read only and bind port equals eight thousand eighty."},
+  {"id": 44, "category": "cli_flags", "text": "Enable --color-output and --show-timings for the report.", "spoken_reference": "Enable color output and show timings for the report."},
+
+  {"id": 45, "category": "file_paths", "text": "Modified src/service/native-engine.cjs to pass the cancel flag.", "spoken_reference": "Modified S R C slash service slash native engine dot C J S to pass the cancel flag."},
+  {"id": 46, "category": "file_paths", "text": "Copied the schema into docs/api/events.yaml.", "spoken_reference": "Copied the schema into docs slash A P I slash events dot yaml."},
+  {"id": 47, "category": "file_paths", "text": "Added a fixture at test/helpers/mock_server.ts.", "spoken_reference": "Added a fixture at test slash helpers slash mock server dot T S."},
+  {"id": 48, "category": "file_paths", "text": "Deleted the stale lock in var/cache/build_state.db.", "spoken_reference": "Deleted the stale lock in var slash cache slash build state dot D B."},
+
+  {"id": 49, "category": "versions", "text": "Rolled back the driver from 4.6.12 to 4.5.9.", "spoken_reference": "Rolled back the driver from four point six point twelve to four point five point nine."},
+  {"id": 50, "category": "versions", "text": "Migrated the cluster to v1.31.4 yesterday.", "spoken_reference": "Migrated the cluster to version one point thirty one point four yesterday."},
+  {"id": 51, "category": "versions", "text": "Verified wheel 0.24.1 works with Python 3.14.3.", "spoken_reference": "Verified wheel zero point twenty four point one works with Python three point fourteen point three."},
+  {"id": 52, "category": "versions", "text": "Tagged snapshot 2.0.5-beta2 for staging.", "spoken_reference": "Tagged snapshot two point zero point five beta two for staging."},
+
+  {"id": 53, "category": "env_vars", "text": "Set RUST_BACKTRACE to 1 to capture the panic stack.", "spoken_reference": "Set rust back trace to one to capture the panic stack."},
+  {"id": 54, "category": "env_vars", "text": "Passed CUDA_VISIBLE_DEVICES and OMP_NUM_THREADS to the job.", "spoken_reference": "Passed cuda visible devices and O M P num threads to the job."},
+  {"id": 55, "category": "env_vars", "text": "Read GITHUB_WORKSPACE and CI_COMMIT_SHA in the pipeline.", "spoken_reference": "Read github work space and C I commit S H A in the pipeline."},
+  {"id": 56, "category": "env_vars", "text": "Unset SSL_CERT_FILE and XDG_CACHE_HOME before testing.", "spoken_reference": "Unset S S L cert file and X D G cache home before testing."},
+
+  {"id": 57, "category": "acronyms", "text": "The API validates the JWT before opening a TCP stream.", "spoken_reference": "The A P I validates the J W T before opening a T C P stream."},
+  {"id": 58, "category": "acronyms", "text": "Cached DNS and URL lookups reduced SQL query time.", "spoken_reference": "Cached D N S and U R L lookups reduced S Q L query time."},
+  {"id": 59, "category": "acronyms", "text": "Hit EOF while reading CSV rows over SSH.", "spoken_reference": "Hit E O F while reading C S V rows over S S H."},
+  {"id": 60, "category": "acronyms", "text": "Checked GPU memory and RPC timeouts in the YAML config.", "spoken_reference": "Checked G P U memory and R P C timeouts in the yaml config."}
+]
