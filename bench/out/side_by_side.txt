@@ -1,0 +1,18 @@
+Confab TTS Side-by-Side Comparison (24 kHz mono PCM16, voice: af_heart)
+Order per sentence: Kokoro-82M (sherpa-onnx) -> 0.5 s gap -> nano-edge-tts v2.3 (ONNX)
+Gap between sentence pairs: 1.0 s
+
+[00:00.000 - 00:15.009] Sentence #4 (agent_reply) | Kokoro (af_heart)
+  Text: I updated src/pc/controller.cjs, and it now flushes the audio queue after 250 milliseconds. That removes the gap between units on replies with more than 3 sentences. You can rerun the benchmark now to confirm.
+[00:15.509 - 00:32.109] Sentence #4 (agent_reply) | nano-edge-tts ONNX (af_heart)
+  Text: I updated src/pc/controller.cjs, and it now flushes the audio queue after 250 milliseconds. That removes the gap between units on replies with more than 3 sentences. You can rerun the benchmark now to confirm.
+[00:33.109 - 00:40.771] Sentence #5 (code_ish) | Kokoro (af_heart)
+  Text: Upgraded onnxruntime to version 2.1.317 and renamed parse_audio_chunk to decode_pcm_frame.
+[00:41.271 - 00:48.621] Sentence #5 (code_ish) | nano-edge-tts ONNX (af_heart)
+  Text: Upgraded onnxruntime to version 2.1.317 and renamed parse_audio_chunk to decode_pcm_frame.
+[00:49.621 - 00:53.206] Sentence #8 (hard_sounds) | Kokoro (af_heart)
+  Text: The boy heard a sharp noise outside while testing two different voices.
+[00:53.706 - 00:58.331] Sentence #8 (hard_sounds) | nano-edge-tts ONNX (af_heart)
+  Text: The boy heard a sharp noise outside while testing two different voices.
+
+Total duration: 58.331 s
