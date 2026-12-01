@@ -21,7 +21,9 @@ class LazySpeechEngine extends EventEmitter{
  end(id){if(this.capture?.id===id)this.capture.ended=true;this.touch();}
  cancel(id){if(this.capture?.id!==id)return;this.capture=null;this.engine?.cancel(id);this.touch();}
  async synthesize(text,options){this.active++;try{await this.warmup();if(options?.isCancelled?.()||this.closed)return [];return await this.engine.synthesize(text,options);}finally{this.active--;this.touch();}}
- unloadIfIdle(){if(this.closed||this.loading||this.capture||this.active||this.busy()||this.state!=='loaded'||this.clock()-this.lastUsed<this.idleMs)return false;this.engine.close();this.engine=null;this.state='unloaded';this.emit('state',this.state);return true;}
+ unloadIfIdle(){if(this.closed||this.loading||this.capture||this.active||this.busy()||this.state!=='loaded'||(!this.reloadPending&&this.clock()-this.lastUsed<this.idleMs))return false;this.reloadPending=false;this.engine.close();this.engine=null;this.state='unloaded';this.emit('state',this.state);return true;}
+ // Forces the next dictation/synthesis to create a fresh engine with updated settings (e.g. custom vocabulary).
+ reload(){if(this.closed||this.state==='unloaded')return false;if(this.loading||this.capture||this.active||this.busy()){this.reloadPending=true;return false;}this.reloadPending=false;this.engine.close();this.engine=null;this.state='unloaded';this.emit('state',this.state);return true;}
  close(){this.closed=true;clearInterval(this.timer);if(this.capture)this.cancel(this.capture.id);this.engine?.close();this.engine=null;this.state='unloaded';}
 }
 module.exports={LazySpeechEngine};

@@ -42,7 +42,7 @@ Setup takes a few minutes. It:
 
 If you start setup from a terminal inside another app (for example a coding agent's built-in terminal), it may continue in a new PowerShell window: some apps give their terminal a private copy of AppData, and Confab installed there could not start with Windows. The new window installs it normally. Its log is `%TEMP%\confab-setup.log`.
 
-After setup you can delete the downloaded folder. Running setup again is safe: it repairs or updates the installation and never duplicates anything. When a newer release is out, Confab notifies you once and shows **Update available (v…)…** in the tray menu; download the new release ZIP and run `.\setup.cmd` to update in place while keeping your settings, speech models and connected agents.
+After setup you can delete the downloaded folder. Running setup again is safe: it repairs or updates the installation and never duplicates anything. When a newer release is published on GitHub, Confab notifies you once and highlights **Updates (v… available) → Restart to update (v…)** in the tray menu; click it to download, verify and install the update in place and restart Confab automatically while keeping your settings, speech models and connected agents. You can also click **Updates → Check for updates…** at any time.
 
 If setup stops partway (a lost connection, a closed window, a full disk), nothing is left half-updated. Each part (the uninstaller, Node.js, the app, its libraries) is prepared beside the installation and swapped in whole, so it is either as it was or completely new. Until setup finishes, Confab does not start; at sign-in it says that setup did not finish. Run `.\setup.cmd` again to complete it, or uninstall it: the uninstaller and its **Settings → Apps** entry are put in place first, so even an unfinished installation can be removed.
 
@@ -64,7 +64,7 @@ Click into any text box, in any app, then:
 - A dictation can last up to 10 minutes. At 10 minutes it stops by itself with three falling tones, and what you said is pasted as usual. Press the hotkey again to continue.
 - Only the opening of a reply is read: its first paragraph, up to 3 sentences. Tick **Read full reply** in the tray to hear the whole reply. Code, file paths, links and JSON are never read out.
 
-**Tray menu** (click the icon): read-aloud mode (**Talk-back only** or **Off**), **Read full reply** (off by default: only the opening is read), **Mute voice mode**, **Status badge near pointer**, **Pause hotkeys**, **Check for updates**, **Connect agents…**, **Diagnose…**, **Uninstall Confab…** and **Quit Confab** (plus **Update available (v…)…** at the top when a newer release is published). After quitting, start it again from **Start → Confab**.
+**Tray menu** (click the icon): **Read-aloud** (**Talk-back only**, **Off**, **Read full reply**), **Shortcuts** (live hotkeys, **Pause hotkeys**, **Mute voice mode**), **Status badge near pointer**, **Custom words…**, **Connect agents…**, **Diagnose…**, **Updates** (**Restart to update**, **Check for updates…**, **Check for updates automatically**), **Restart Confab**, **Uninstall Confab…** and **Quit Confab**. After quitting, start it again from **Start → Confab**.
 
 ### Voice mode
 
@@ -143,8 +143,9 @@ Settings live in `%LOCALAPPDATA%\Confab\resident\settings.json`. The tray writes
 | `talkbackCapMs` | `7200000` | A talk-back still unused after this long is cleared (10 minutes to 24 hours). |
 | `fullReply` | `false` | Read the whole reply instead of its opening (the tray's **Read full reply**). Overrides `spokenSentences` and `spokenChars` while on. |
 | `badge` | `true` | Show the status badge near the pointer. |
-| `checkUpdates` | `true` | Check GitHub once a day for a newer release (fetches only `latest.json`; sends no personal data). Set to `false` or untick **Check for updates** in the tray menu to stay offline after setup. |
+| `checkUpdates` | `true` | Check GitHub once a day for a newer release (fetches only `latest.json`; sends no personal data). Set to `false` or untick **Check for updates automatically** in the tray menu to stay offline after setup. |
 | `vad` | see below | How speech is found in the recording: `{"threshold": 0.3, "preSpeechSeconds": 0.75, "minSilenceSeconds": 0.5}`. |
+| `vocabulary` | built-in coding/AI terms on | Boosts recognition of AI, coding and agentic terms (such as Claude Code, agentic workflow, Confab, MCP, TypeScript, Supabase) in Parakeet and fixes unambiguous mishearings. Edit from the tray menu (**Custom words…**) or in `settings.json`: `{"terms": ["MyProject"], "replacements": {"my project": "MyProject"}}`. Set `"builtins": false` to use only your own list, `"boost"` (`0`–`8`, default `5`) to tune strength, or `"enabled": false` to turn it off. |
 
 The `vad` values tune the speech detector (Silero VAD). Leave them alone unless dictation misbehaves, and change one at a time:
 

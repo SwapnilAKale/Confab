@@ -55,11 +55,21 @@ function verifyNotices(root){
  }
 }
 
-function buildManifest(pkg,{now=new Date()}={}){
+function buildManifest(pkg,{now=new Date(),size=null,sha256=null}={}){
  const version=pkg.version;
  if(!/^\d+\.\d+\.\d+$/.test(version||''))throw Error('Invalid package.json version: '+version);
  const slug=repoSlug(pkg),tag='v'+version,asset='Confab-'+tag+'.zip';
- return {version,tag,url:'https://github.com/'+slug+'/releases/tag/'+tag,asset,publishedAt:now.toISOString()};
+ const base='https://github.com/'+slug+'/releases/';
+ return {
+  version,
+  tag,
+  url:base+'tag/'+tag,
+  asset,
+  downloadUrl:base+'download/'+tag+'/'+asset,
+  ...(Number.isInteger(size)&&size>0?{size}:{}),
+  ...(typeof sha256==='string'&&/^[a-f0-9]{64}$/.test(sha256)?{sha256}:{}),
+  publishedAt:now.toISOString()
+ };
 }
 
 function createZip(stageDir,zipPath,files){
@@ -98,6 +108,9 @@ function pack(root,{outDir=path.join(root,'dist'),tag=null,now=new Date()}={}){
   }
   const zipPath=path.join(outDir,manifest.asset);
   createZip(stageDir,zipPath,files);
+  const zipBytes=fs.readFileSync(zipPath);
+  manifest.size=zipBytes.length;
+  manifest.sha256=crypto.createHash('sha256').update(zipBytes).digest('hex');
   const manifestPath=path.join(outDir,'latest.json');
   fs.writeFileSync(manifestPath,JSON.stringify(manifest,null,2)+'\n','utf8');
   return {zipPath,manifestPath,manifest,files};

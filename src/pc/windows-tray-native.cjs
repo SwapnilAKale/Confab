@@ -23,6 +23,7 @@ const fn = {
  dispatch:u.func('__stdcall','DispatchMessageW','intptr_t',[k.pointer(message)]),
  popup:u.func('void * __stdcall CreatePopupMenu()'),
  append:u.func('int __stdcall AppendMenuW(void *menu, uint32 flags, uintptr_t id, str16 text)'),
+ appendSubmenu:u.func('int __stdcall AppendMenuW(void *menu, uint32 flags, void *submenu, str16 text)'),
  destroyMenu:u.func('int __stdcall DestroyMenu(void *menu)'),
  cursor:u.func('__stdcall','GetCursorPos','int',[k.out(k.pointer(point))]),
  foreground:u.func('int __stdcall SetForegroundWindow(void *window)'),
@@ -82,18 +83,36 @@ class NativeTray {
  }
  add(){if(!fn.notify(0,this.data))throw Error('Windows could not add the Confab tray icon.');}
  pump(){let msg={};while(fn.peek(msg,this.window,0,0,1)){fn.dispatch(msg);msg={};}}
- update(state){if(this.closed)return;this.state=state;this.data.tip=wide('Confab - models '+state.models+(state.paused?' - paused':'')+(state.updateAvailable?.version?' - v'+state.updateAvailable.version+' available':''),128);fn.notify(1,{...this.data,flags:4});}
+ update(state){if(this.closed)return;this.state=state;const updateTip=state.updating&&state.updateAvailable?.version?' - updating to v'+state.updateAvailable.version:state.updateAvailable?.version?' - v'+state.updateAvailable.version+' available':'';this.data.tip=wide('Confab - models '+state.models+(state.paused?' - paused':'')+updateTip,128);fn.notify(1,{...this.data,flags:4});}
  failure(text){if(this.closed)return false;return !!fn.notify(1,{...this.data,flags:16,info:wide(text,256)});}
  info(text){if(this.closed)return false;return !!fn.notify(1,{...this.data,flags:16,infoFlags:1,info:wide(text,256)});}
+ buildSubmenu(entries){
+  const sub=fn.popup();if(!sub)throw Error('Could not create a Confab submenu.');
+  try{
+   for(const [flags,id,text] of entries)if(!fn.append(sub,flags,id,text))throw Error('Could not populate a Confab submenu.');
+   return sub;
+  }catch(error){fn.destroyMenu(sub);throw error;}
+ }
  buildMenu(){
   const menu=fn.popup();if(!menu)throw Error('Could not create the Confab menu.');
+  const unattached=[];
+  const addSubmenu=(label,entries)=>{const sub=this.buildSubmenu(entries);unattached.push(sub);if(!fn.appendSubmenu(menu,0x10,sub,label))throw Error('Could not attach a Confab submenu.');unattached.pop();};
+  const addItems=entries=>{for(const [flags,id,text] of entries)if(!fn.append(menu,flags,id,text))throw Error('Could not populate the Confab menu.');};
   try {
    const rows=hotkeyRows(this.state);
-   const updateRow=this.state.updateAvailable?.version?[[0,13,'Update available (v'+this.state.updateAvailable.version+')…']]:[];
-   const entries=[[2,0,'Confab: models '+this.state.models+(this.state.paused?' / paused':'')],...updateRow,[0x800,0,null],...rows,...(rows.length?[[0x800,0,null]]:[]),...MODES.map(([id,mode,label])=>[0x200|(this.state.readMode===mode?8:0),id,label]),[this.state.fullReply?8:0,11,'Read full reply'],[(this.state.voice?.muted?8:0)|(this.state.voice?.on?0:1),14,'Mute voice mode (tap Ctrl+Shift)'],[0x800,0,null],[this.state.badge===false?0:8,7,'Status badge near pointer'],[this.state.paused?8:0,2,'Pause hotkeys'],[this.state.checkUpdates===false?0:8,12,'Check for updates'],[0x800,0,null],[0,8,'Connect agents…'],[0,9,'Diagnose…'],[0x800,0,null],[0,10,'Uninstall Confab…'],[0,3,'Quit Confab']];
-   for(const [flags,id,text] of entries)if(!fn.append(menu,flags,id,text))throw Error('Could not populate the Confab menu.');
+   const readLabel='Read-aloud ('+(this.state.readMode==='off'?'Off':'Talk-back')+')';
+   const shortcutsLabel=this.state.paused?'Shortcuts (paused)':this.state.voice?.on?(this.state.voice.muted?'Shortcuts (voice muted)':'Shortcuts (voice on)'):'Shortcuts';
+   const updatesLabel=this.state.updating&&this.state.updateAvailable?.version?'Updates (updating to v'+this.state.updateAvailable.version+'…)':this.state.updateAvailable?.version?'Updates (v'+this.state.updateAvailable.version+' available)':'Updates';
+   const updateRow=this.state.updating&&this.state.updateAvailable?.version?[1,13,'Updating to v'+this.state.updateAvailable.version+'…']:this.state.updateAvailable?.version?[0,13,'Restart to update (v'+this.state.updateAvailable.version+')']:[1,13,'Restart to update'];
+   const checkNowRow=[this.state.checkingUpdate||this.state.updating?1:0,15,this.state.checkingUpdate?'Checking for updates…':'Check for updates…'];
+   addItems([[2,0,'Confab: models '+this.state.models+(this.state.paused?' / paused':'')],[0x800,0,null]]);
+   addSubmenu(readLabel,[...MODES.map(([id,mode,label])=>[0x200|(this.state.readMode===mode?8:0),id,label]),[0x800,0,null],[this.state.fullReply?8:0,11,'Read full reply']]);
+   addSubmenu(shortcutsLabel,[...rows,...(rows.length?[[0x800,0,null]]:[]),[this.state.paused?8:0,2,'Pause hotkeys'],[(this.state.voice?.muted?8:0)|(this.state.voice?.on?0:1),14,'Mute voice mode (tap Ctrl+Shift)']]);
+   addItems([[this.state.badge===false?0:8,7,'Status badge near pointer'],[0x800,0,null],[0,17,'Custom words…'],[0,8,'Connect agents…'],[0,9,'Diagnose…']]);
+   addSubmenu(updatesLabel,[updateRow,checkNowRow,[0x800,0,null],[this.state.checkUpdates===false?0:8,12,'Check for updates automatically']]);
+   addItems([[0x800,0,null],[this.state.updating?1:0,16,'Restart Confab'],[0,10,'Uninstall Confab…'],[0,3,'Quit Confab']]);
    return menu;
-  }catch(error){fn.destroyMenu(menu);throw error;}
+  }catch(error){for(const sub of unattached)fn.destroyMenu(sub);fn.destroyMenu(menu);throw error;}
  }
  menu(){
   if(this.closed||this.menuOpen)return;
@@ -103,7 +122,7 @@ class NativeTray {
    fn.foreground(this.window);
    const chosen=fn.track(menu,0x100|0x2,p.x,p.y,0,this.window,null);
    fn.post(this.window,0,0,0);
-   const action=({2:'pause',3:'quit',7:'badge',8:'agents',9:'diagnose',10:'uninstall',11:'fullReply',12:'checkUpdates',13:'openUpdate',14:'mute',...Object.fromEntries(MODES.map(([id,mode])=>[id,'mode:'+mode]))})[chosen];if(action)this.onAction(action);
+   const action=({2:'pause',3:'quit',7:'badge',8:'agents',9:'diagnose',10:'uninstall',11:'fullReply',12:'checkUpdates',13:'installUpdate',14:'mute',15:'checkNow',16:'restart',17:'vocabulary',...Object.fromEntries(MODES.map(([id,mode])=>[id,'mode:'+mode]))})[chosen];if(action)this.onAction(action);
   }catch(error){this.onError(error.message);}
   finally{if(menu)fn.destroyMenu(menu);this.menuOpen=false;}
  }

@@ -2,5 +2,5 @@
 const {variants,createParakeet}=require('./parakeet.cjs');
 const id='tdt-v2';
 const info={id,language:'en',provider:'cpu',directory:variants[id].directory,name:'Parakeet '+id+' int8'};
-function createRecognizer(root){return createParakeet(root,id);}
+function createRecognizer(root,options){return createParakeet(root,id,options);}
 module.exports={createRecognizer,info};

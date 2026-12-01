@@ -14,8 +14,9 @@ if(mode==='vad'){
   if(event.type==='flush'){const events=detector.flush();send({type:'vad-events',events:context?context.push(new Float32Array(),events,{flush:true}):events,flushed:true});}
  }catch(e){send({type:'error',message:e.message});}});
 }else if(mode==='decode'){
-  const recognize=require('./recognition-engine.cjs').createRecognizer(modelRoot);
-  send({type:'ready',engine:require('./recognition-engine.cjs').info,loadMs:performance.now()-began});
+  const vocabulary=require('./asr-vocabulary.cjs').fromEnv();
+  const recognize=require('./recognition-engine.cjs').createRecognizer(modelRoot,{vocabulary});
+  send({type:'ready',engine:{...require('./recognition-engine.cjs').info,...recognize.info},loadMs:performance.now()-began});
   process.on('message',event=>{
     if(event.type!=='decode')return;
     try{

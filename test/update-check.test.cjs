@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),{spawnSync}=require('node:child_process');
+const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto'),{spawnSync}=require('node:child_process');
 const updater=require('../src/pc/update-check.cjs');
 const packager=require('../scripts/package-release.cjs');
 const ROOT=path.resolve(__dirname,'..');
@@ -12,7 +12,7 @@ function scratch(name){
  return dir;
 }
 
-test('version comparison and manifest validation accept only newer semver and GitHub release URLs',()=>{
+test('version comparison and manifest validation accept only newer semver, GitHub release URLs, and valid checksums',()=>{
  assert.equal(updater.isNewerVersion('0.8.1','0.8.0'),true);
  assert.equal(updater.isNewerVersion('0.10.0','0.9.9'),true);
  assert.equal(updater.isNewerVersion('1.0.0','0.9.9'),true);
@@ -22,13 +22,39 @@ test('version comparison and manifest validation accept only newer semver and Gi
  assert.equal(updater.isNewerVersion('bad','0.8.0'),false);
 
  const valid=updater.validateManifest({version:'0.9.0',url:updater.RELEASES_PREFIX+'tag/v0.9.0'});
- assert.deepEqual(valid,{version:'0.9.0',url:updater.RELEASES_PREFIX+'tag/v0.9.0'});
+ assert.deepEqual(valid,{
+  version:'0.9.0',
+  url:updater.RELEASES_PREFIX+'tag/v0.9.0',
+  asset:'Confab-v0.9.0.zip',
+  downloadUrl:updater.RELEASES_PREFIX+'download/v0.9.0/Confab-v0.9.0.zip'
+ });
+ const hash='a'.repeat(64);
+ const withHash=updater.validateManifest({
+  version:'0.9.0',
+  url:updater.RELEASES_PREFIX+'tag/v0.9.0',
+  asset:'Confab-v0.9.0.zip',
+  downloadUrl:updater.RELEASES_PREFIX+'download/v0.9.0/Confab-v0.9.0.zip',
+  sha256:hash.toUpperCase(),
+  size:12345
+ });
+ assert.deepEqual(withHash,{
+  version:'0.9.0',
+  url:updater.RELEASES_PREFIX+'tag/v0.9.0',
+  asset:'Confab-v0.9.0.zip',
+  downloadUrl:updater.RELEASES_PREFIX+'download/v0.9.0/Confab-v0.9.0.zip',
+  sha256:hash,
+  size:12345
+ });
  assert.equal(updater.validateManifest({version:'0.9.0',url:'https://evil.example/Confab.zip'}),null,'foreign URLs are rejected');
+ assert.equal(updater.validateManifest({version:'0.9.0',downloadUrl:'https://evil.example/Confab-v0.9.0.zip'}),null,'foreign downloadUrl is rejected');
+ assert.equal(updater.validateManifest({version:'0.9.0',asset:'../evil.zip'}),null,'bad asset name is rejected');
+ assert.equal(updater.validateManifest({version:'0.9.0',sha256:'not-a-hash'}),null,'bad sha256 is rejected');
+ assert.equal(updater.validateManifest({version:'0.9.0',size:-5}),null,'non-positive size is rejected');
  assert.equal(updater.validateManifest({version:'0.9.0',url:updater.RELEASES_PREFIX+'tag/v0.9.0" --bad'}),null,'URLs with quotes or spaces are rejected');
  assert.equal(updater.validateManifest({version:'not-semver',url:updater.RELEASES_PREFIX+'latest'}),null);
 });
 
-test('UpdateChecker checks once per 24h, notifies once per version, persists across restarts, and clears after upgrade',async t=>{
+test('UpdateChecker checks once per 24h, supports manual checkNow, notifies once per version, persists across restarts, and clears after upgrade',async t=>{
  let payload={version:'0.9.0',url:updater.RELEASES_PREFIX+'tag/v0.9.0'},status=200,hits=0;
  const srv=http.createServer((req,res)=>{
   hits++;
@@ -41,6 +67,13 @@ test('UpdateChecker checks once per 24h, notifies once per version, persists acr
  const profile=scratch('checker');
  t.after(()=>fs.rmSync(profile,{recursive:true,force:true}));
 
+ const expected=v=>({
+  version:v,
+  url:updater.RELEASES_PREFIX+'tag/v'+v,
+  asset:'Confab-v'+v+'.zip',
+  downloadUrl:updater.RELEASES_PREFIX+'download/v'+v+'/Confab-v'+v+'.zip'
+ });
+
  let now=1_000_000;
  const events=[];
  const c1=new updater.UpdateChecker({profile,currentVersion:'0.8.0',url,clock:()=>now,onUpdate:e=>events.push(e)});
@@ -50,27 +83,32 @@ test('UpdateChecker checks once per 24h, notifies once per version, persists acr
  // First check finds v0.9.0 and notifies.
  await c1.checkIfDue();
  assert.equal(hits,1);
- assert.deepEqual(c1.available,{version:'0.9.0',url:updater.RELEASES_PREFIX+'tag/v0.9.0'});
- assert.deepEqual(events,[{version:'0.9.0',url:updater.RELEASES_PREFIX+'tag/v0.9.0',notify:true}]);
+ assert.deepEqual(c1.available,expected('0.9.0'));
+ assert.deepEqual(events,[{...expected('0.9.0'),notify:true,manual:false}]);
 
- // Within 24h, no second request is made.
+ // Within 24h, no second background request is made.
  now+=12*60*60*1000;
  await c1.checkIfDue();
  assert.equal(hits,1,'throttled to once per 24 hours');
 
- // After 24h, re-checks but does not notify again for the same version.
- now+=13*60*60*1000;
- await c1.checkIfDue();
+ // Manual checkNow bypasses the 24h throttle and reports the update.
+ const manual1=await c1.checkNow();
  assert.equal(hits,2);
- assert.equal(events.length,2);
- assert.equal(events[1].notify,false,'does not repeat notification for the same version');
+ assert.equal(manual1.status,'update');
+ assert.deepEqual(manual1.update,expected('0.9.0'));
+
+ // After 24h, background re-checks but does not notify again for the same version.
+ now+=25*60*60*1000;
+ await c1.checkIfDue();
+ assert.equal(hits,3);
+ assert.equal(events.at(-1).notify,false,'does not repeat background notification for the same version');
 
  // Restarting on the same old version restores the cached update without hitting the network.
  const c2=new updater.UpdateChecker({profile,currentVersion:'0.8.0',url,clock:()=>now});
  t.after(()=>c2.close());
- assert.deepEqual(c2.available,{version:'0.9.0',url:updater.RELEASES_PREFIX+'tag/v0.9.0'});
+ assert.deepEqual(c2.available,expected('0.9.0'));
  await c2.checkIfDue();
- assert.equal(hits,2,'cached timestamp survives restart');
+ assert.equal(hits,3,'cached timestamp survives restart');
 
  // A newer version triggers a fresh notification.
  now+=25*60*60*1000;
@@ -79,29 +117,40 @@ test('UpdateChecker checks once per 24h, notifies once per version, persists acr
  const c3=new updater.UpdateChecker({profile,currentVersion:'0.8.0',url,clock:()=>now,onUpdate:e=>events2.push(e)});
  t.after(()=>c3.close());
  await c3.checkIfDue();
- assert.equal(hits,3);
- assert.deepEqual(events2,[{version:'0.10.0',url:updater.RELEASES_PREFIX+'tag/v0.10.0',notify:true}]);
+ assert.equal(hits,4);
+ assert.deepEqual(events2,[{...expected('0.10.0'),notify:true,manual:false}]);
 
- // After upgrading to v0.10.0, the cached update clears immediately.
+ // After upgrading to v0.10.0, the cached update clears immediately and checkNow reports up-to-date.
  const c4=new updater.UpdateChecker({profile,currentVersion:'0.10.0',url,clock:()=>now});
  t.after(()=>c4.close());
  assert.equal(c4.available,null);
+ const upToDate=await c4.checkNow();
+ assert.equal(hits,5);
+ assert.deepEqual(upToDate,{status:'up-to-date',currentVersion:'0.10.0'});
 
- // Offline / error responses fail silently and keep previous state.
+ // Offline / error responses fail silently in background, report error on checkNow, and keep previous state.
  now+=25*60*60*1000;
  status=500;payload='error';
  await c3.checkIfDue();
- assert.deepEqual(c3.available,{version:'0.10.0',url:updater.RELEASES_PREFIX+'tag/v0.10.0'});
+ assert.deepEqual(c3.available,expected('0.10.0'));
+ const errRes=await c3.checkNow();
+ assert.equal(errRes.status,'error');
+ assert.deepEqual(c3.available,expected('0.10.0'));
 
- // Disabling prevents network calls and hides the pending update.
+ // Disabling prevents background checks, but explicit checkNow still works when the user asks.
  c3.setEnabled(false);
  assert.equal(c3.available,null);
  const before=hits;
  await c3.checkIfDue({force:true});
  assert.equal(hits,before);
+ status=200;payload={version:'0.11.0',url:updater.RELEASES_PREFIX+'tag/v0.11.0'};
+ const manualWhileOff=await c3.checkNow();
+ assert.equal(hits,before+1);
+ assert.equal(manualWhileOff.status,'update');
+ assert.deepEqual(c3.available,expected('0.11.0'));
 });
 
-test('package-release builds Confab-vX.Y.Z.zip and latest.json matching setup.ps1 and validates tags',t=>{
+test('package-release builds Confab-vX.Y.Z.zip and latest.json with sha256/size matching setup.ps1 and validates tags',t=>{
  const outDir=scratch('release');
  t.after(()=>fs.rmSync(outDir,{recursive:true,force:true}));
  const pkg=JSON.parse(fs.readFileSync(path.join(ROOT,'package.json'),'utf8'));
@@ -112,10 +161,22 @@ test('package-release builds Confab-vX.Y.Z.zip and latest.json matching setup.ps
  assert.ok(fs.existsSync(res.zipPath));
  assert.ok(fs.existsSync(res.manifestPath));
  const manifest=JSON.parse(fs.readFileSync(res.manifestPath,'utf8'));
+ const zipBytes=fs.readFileSync(res.zipPath);
+ const zipSha=crypto.createHash('sha256').update(zipBytes).digest('hex');
  assert.equal(manifest.version,pkg.version);
  assert.equal(manifest.tag,'v'+pkg.version);
  assert.equal(manifest.asset,'Confab-v'+pkg.version+'.zip');
- assert.deepEqual(updater.validateManifest(manifest),{version:pkg.version,url:manifest.url});
+ assert.equal(manifest.downloadUrl,updater.RELEASES_PREFIX+'download/v'+pkg.version+'/Confab-v'+pkg.version+'.zip');
+ assert.equal(manifest.size,zipBytes.length);
+ assert.equal(manifest.sha256,zipSha);
+ assert.deepEqual(updater.validateManifest(manifest),{
+  version:pkg.version,
+  url:manifest.url,
+  asset:manifest.asset,
+  downloadUrl:manifest.downloadUrl,
+  sha256:zipSha,
+  size:zipBytes.length
+ });
 
  // Every file/dir setup.ps1 copies must be in the release package list.
  const setupPs1=fs.readFileSync(path.join(ROOT,'scripts','setup.ps1'),'utf8');
@@ -134,6 +195,7 @@ test('package-release builds Confab-vX.Y.Z.zip and latest.json matching setup.ps
   assert.ok(fs.existsSync(path.join(unpacked,'setup.cmd')));
   assert.ok(fs.existsSync(path.join(unpacked,'LICENSE')));
   assert.ok(fs.existsSync(path.join(unpacked,'src','pc','update-check.cjs')));
+  assert.ok(fs.existsSync(path.join(unpacked,'scripts','update.ps1')));
   assert.equal(fs.existsSync(path.join(unpacked,'test')),false,'tests are excluded from release archive');
   assert.equal(fs.existsSync(path.join(unpacked,'node_modules')),false,'node_modules is excluded');
   const setupCmd=fs.readFileSync(path.join(unpacked,'setup.cmd'),'utf8');

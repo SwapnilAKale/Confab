@@ -1,7 +1,8 @@
 'use strict';
-// Daily check for a newer Confab release on GitHub.
+// Daily (and on-demand) check for a newer Confab release on GitHub.
 // Fetches only the static latest.json release asset (no API rate limit, no user or machine data sent, never runs
-// inside the network-isolated speech worker). Fails silently when offline and notifies at most once per version.
+// inside the network-isolated speech worker). Background checks fail silently when offline and notify at most once
+// per version; manual checks (checkNow) report the outcome immediately.
 const fs=require('node:fs'),path=require('node:path');
 const pkg=require('../../package.json');
 
@@ -37,13 +38,31 @@ function isSafeReleaseUrl(url,releasesPrefix=RELEASES_PREFIX){
  return typeof url==='string'&&url.startsWith(releasesPrefix)&&!/[\s"'<>]/.test(url);
 }
 
+function isSafeAssetName(asset){
+ return typeof asset==='string'&&/^Confab-v\d+\.\d+\.\d+\.zip$/.test(asset);
+}
+
 function validateManifest(data,releasesPrefix=RELEASES_PREFIX){
  if(!data||typeof data!=='object'||Array.isArray(data))return null;
  const version=typeof data.version==='string'?data.version.trim().replace(/^v/,''):null;
  if(!parseVersion(version))return null;
  const url=typeof data.url==='string'?data.url.trim():releasesPrefix+'tag/v'+version;
  if(!isSafeReleaseUrl(url,releasesPrefix))return null;
- return {version,url};
+ const asset=data.asset===undefined?'Confab-v'+version+'.zip':typeof data.asset==='string'?data.asset.trim():null;
+ if(!isSafeAssetName(asset))return null;
+ const downloadUrl=data.downloadUrl===undefined?releasesPrefix+'download/v'+version+'/'+asset:typeof data.downloadUrl==='string'?data.downloadUrl.trim():null;
+ if(!isSafeReleaseUrl(downloadUrl,releasesPrefix))return null;
+ let sha256;
+ if(data.sha256!==undefined&&data.sha256!==null){
+  if(typeof data.sha256!=='string'||!/^[a-f0-9]{64}$/i.test(data.sha256.trim()))return null;
+  sha256=data.sha256.trim().toLowerCase();
+ }
+ let size;
+ if(data.size!==undefined&&data.size!==null){
+  if(!Number.isSafeInteger(data.size)||data.size<=0)return null;
+  size=data.size;
+ }
+ return {version,url,asset,downloadUrl,...(sha256?{sha256}:{}),...(size?{size}:{})};
 }
 
 class UpdateChecker{
@@ -99,8 +118,14 @@ class UpdateChecker{
 
  cachedAvailable(){
   if(!isNewerVersion(this.state.latestVersion,this.currentVersion))return null;
-  if(!isSafeReleaseUrl(this.state.latestUrl,this.releasesPrefix))return null;
-  return {version:this.state.latestVersion,url:this.state.latestUrl};
+  return validateManifest({
+   version:this.state.latestVersion,
+   url:this.state.latestUrl,
+   ...(this.state.latestAsset?{asset:this.state.latestAsset}:{}),
+   ...(this.state.latestDownloadUrl?{downloadUrl:this.state.latestDownloadUrl}:{}),
+   ...(this.state.latestSha256?{sha256:this.state.latestSha256}:{}),
+   ...(this.state.latestSize?{size:this.state.latestSize}:{})
+  },this.releasesPrefix);
  }
 
  start(){
@@ -130,50 +155,82 @@ class UpdateChecker{
   this.start();
  }
 
+ async fetchManifest(){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),this.timeoutMs);
+  timer.unref?.();
+  let res;
+  try{
+   res=await this.fetchImpl(this.url,{
+    method:'GET',
+    redirect:'follow',
+    headers:{accept:'application/json','user-agent':'Confab'},
+    signal:controller.signal
+   });
+  }finally{clearTimeout(timer);}
+  if(!res||!res.ok)throw Error('HTTP '+(res?.status||'error'));
+  const text=await res.text();
+  if(text.length>MAX_BYTES)throw Error('Manifest too large');
+  const manifest=validateManifest(JSON.parse(text),this.releasesPrefix);
+  if(!manifest)throw Error('Invalid release manifest');
+  return manifest;
+ }
+
+ applyManifest(manifest,{manual=false}={}){
+  this.state.checkedAt=this.clock();
+  this.state.latestVersion=manifest.version;
+  this.state.latestUrl=manifest.url;
+  this.state.latestAsset=manifest.asset;
+  this.state.latestDownloadUrl=manifest.downloadUrl;
+  if(manifest.sha256)this.state.latestSha256=manifest.sha256;else delete this.state.latestSha256;
+  if(manifest.size)this.state.latestSize=manifest.size;else delete this.state.latestSize;
+  if(isNewerVersion(manifest.version,this.currentVersion)){
+   const notify=manual||this.state.notifiedVersion!==manifest.version;
+   if(this.state.notifiedVersion!==manifest.version)this.state.notifiedVersion=manifest.version;
+   this.available={...manifest};
+   this.saveState();
+   this.onUpdate({...this.available,notify,manual});
+   return {status:'update',update:this.available};
+  }
+  this.available=null;
+  this.saveState();
+  return {status:'up-to-date',currentVersion:this.currentVersion};
+ }
+
  async checkIfDue({force=false}={}){
   if(this.closed||!this.enabled||typeof this.fetchImpl!=='function')return null;
-  if(this.inFlight)return this.inFlight;
+  if(this.inFlight)return (await this.inFlight).update??this.available;
   const now=this.clock();
   if(!force&&Number.isFinite(this.state.checkedAt)&&(now-this.state.checkedAt)<this.intervalMs)return this.available;
-  this.inFlight=(async()=>{
+  const run=(async()=>{
    try{
-    const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort(),this.timeoutMs);
-    timer.unref?.();
-    let res;
-    try{
-     res=await this.fetchImpl(this.url,{
-      method:'GET',
-      redirect:'follow',
-      headers:{accept:'application/json','user-agent':'Confab'},
-      signal:controller.signal
-     });
-    }finally{clearTimeout(timer);}
-    if(!res||!res.ok)return this.available;
-    const text=await res.text();
-    if(text.length>MAX_BYTES)return this.available;
-    const manifest=validateManifest(JSON.parse(text),this.releasesPrefix);
-    if(!manifest)return this.available;
-    if(this.closed||!this.enabled)return null;
-    this.state.checkedAt=this.clock();
-    this.state.latestVersion=manifest.version;
-    this.state.latestUrl=manifest.url;
-    if(isNewerVersion(manifest.version,this.currentVersion)){
-     const notify=this.state.notifiedVersion!==manifest.version;
-     if(notify)this.state.notifiedVersion=manifest.version;
-     this.available={version:manifest.version,url:manifest.url};
-     this.saveState();
-     this.onUpdate({...this.available,notify});
-     return this.available;
-    }
-    this.available=null;
-    this.saveState();
-    return null;
-   }catch{
-    return this.available;
-   }finally{this.inFlight=null;}
+    const manifest=await this.fetchManifest();
+    if(this.closed||!this.enabled)return {status:'cancelled',update:null};
+    return this.applyManifest(manifest,{manual:false});
+   }catch(error){
+    return {status:'error',reason:error.message||'check failed',update:this.available};
+   }finally{if(this.inFlight===run)this.inFlight=null;}
   })();
-  return this.inFlight;
+  this.inFlight=run;
+  const outcome=await run;
+  return outcome.status==='update'?outcome.update:outcome.status==='up-to-date'?null:this.available;
+ }
+
+ // Explicit user-triggered check: ignores the 24h interval and runs even when automatic checks are off.
+ async checkNow(){
+  if(this.closed||typeof this.fetchImpl!=='function')return {status:'error',reason:'Update check is unavailable.'};
+  if(this.inFlight)return this.inFlight;
+  const run=(async()=>{
+   try{
+    const manifest=await this.fetchManifest();
+    if(this.closed)return {status:'error',reason:'Service is closing.'};
+    return this.applyManifest(manifest,{manual:true});
+   }catch(error){
+    return {status:'error',reason:error.message||'Could not reach GitHub.'};
+   }finally{if(this.inFlight===run)this.inFlight=null;}
+  })();
+  this.inFlight=run;
+  return run;
  }
 
  close(){
@@ -192,6 +249,7 @@ module.exports={
  parseVersion,
  isNewerVersion,
  isSafeReleaseUrl,
+ isSafeAssetName,
  validateManifest,
  UpdateChecker
 };

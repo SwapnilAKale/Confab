@@ -1,6 +1,7 @@
 const {fork}=require('node:child_process'),path=require('node:path');
 const {VadClient}=require('./vad-client.cjs'),{RecognitionQueue}=require('./recognition-queue.cjs');
 function startManualRecognition(modelRoot,send){
+ const vocabularyApi=require('./asr-vocabulary.cjs'),vocabulary=vocabularyApi.fromEnv();
  const decoder=fork(path.join(__dirname,'speech-worker.cjs'),['decode',modelRoot],{serialization:'advanced',windowsHide:true,stdio:['ignore','ignore','pipe','ipc']});decoder.stderr.on('data',d=>process.stderr.write(d));
  const cadence=new (require('./preview-cadence.cjs').PreviewCadence)();
  let epoch=0,sequence=0,ready=false,active=null,recording=false,turnSettle=require('./turn-settings.cjs').DEFAULT_SETTLE;const streams=new Map(),lastStatus=new Map();
@@ -33,7 +34,8 @@ function startManualRecognition(modelRoot,send){
   }
  }
  if(visible&&!job.preview)s.acceptedText=((job.timing?.overlapSeconds?s.acceptedText||'':'')+' '+e.text).trim().slice(-4096);
- if(recording&&job?.epoch===epoch)send({...e,route:job.route,captureId:job.captureId,type:'decode-result',visible:!!visible,queueMs:job.queueMs});if(visible){send({...e,type:job.preview?'partial':'final',route:job.route,captureId:job.captureId,queueMs:job.queueMs});}if(job?.epoch===epoch)cadence.observe(job,e.decodeMs);active=null;pump();});
+ const cleanedText=visible?vocabularyApi.applyReplacements(e.text,vocabulary):e.text;
+ if(recording&&job?.epoch===epoch)send({...e,text:cleanedText,route:job.route,captureId:job.captureId,type:'decode-result',visible:!!visible,queueMs:job.queueMs});if(visible){send({...e,text:cleanedText,type:job.preview?'partial':'final',route:job.route,captureId:job.captureId,queueMs:job.queueMs});}if(job?.epoch===epoch)cadence.observe(job,e.decodeMs);active=null;pump();});
  decoder.on('error',e=>fail(e.message));decoder.on('exit',()=>{for(const s of streams.values())s.vad.close();process.exit(0);});
  process.on('message',e=>{try{
  if(e.type==='reset'){cadence.reset();epoch=e.epoch;lastStatus.clear();recording=!!e.recording;turnSettle=require('./turn-settings.cjs').resolveSettle(e.turnSettle);for(const s of streams.values())s.vad.close();streams.clear();status();}

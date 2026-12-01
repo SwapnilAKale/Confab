@@ -1,6 +1,6 @@
-# Confab tray windows: Connect agents, Diagnose and Uninstall. Started by the tray (src/pc/resident.cjs) with no
-# console window. All work is done by the app's own scripts, run with Confab's Node.js runtime.
-param([ValidateSet('agents', 'diagnose', 'uninstall')][string]$Mode = 'agents', [string]$Node, [string]$Root)
+# Confab tray windows: Connect agents, Diagnose, Custom words and Uninstall. Started by the tray (src/pc/resident.cjs)
+# with no console window. All work is done by the app's own scripts, run with Confab's Node.js runtime.
+param([ValidateSet('agents', 'diagnose', 'uninstall', 'vocabulary')][string]$Mode = 'agents', [string]$Node, [string]$Root, [string]$Profile = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -191,8 +191,128 @@ function Show-Uninstall {
     Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $script + '"'), '-Gui') -WorkingDirectory $env:TEMP -WindowStyle Hidden
 }
 
+# --- Custom words --------------------------------------------------------------------------------------------------
+function Show-Vocabulary {
+    $form = New-Form 'Confab - Custom words' 600 540
+    $intro = New-Object System.Windows.Forms.Label
+    $intro.Text = 'Add project names, people, tools or jargon so Confab recognizes them better. Saved changes apply on your next dictation.'
+    $intro.Location = New-Object System.Drawing.Point(16, 12); $intro.Size = New-Object System.Drawing.Size(568, 36)
+    $form.Controls.Add($intro)
+
+    $chkEnabled = New-Object System.Windows.Forms.CheckBox
+    $chkEnabled.Text = 'Enable vocabulary biasing and phrase cleanup'
+    $chkEnabled.Location = New-Object System.Drawing.Point(16, 52); $chkEnabled.Size = New-Object System.Drawing.Size(568, 22)
+    $chkEnabled.Checked = $true
+    $form.Controls.Add($chkEnabled)
+
+    $chkBuiltins = New-Object System.Windows.Forms.CheckBox
+    $chkBuiltins.Text = 'Include built-in AI and coding words'
+    $chkBuiltins.Location = New-Object System.Drawing.Point(34, 76); $chkBuiltins.Size = New-Object System.Drawing.Size(550, 22)
+    $chkBuiltins.Checked = $true
+    $form.Controls.Add($chkBuiltins)
+
+    $lblTerms = New-Object System.Windows.Forms.Label
+    $lblTerms.Text = 'Words and phrases to boost (one per line, e.g. MyProject, Swapnil, KubeVirt):'
+    $lblTerms.Font = $bold
+    $lblTerms.Location = New-Object System.Drawing.Point(16, 108); $lblTerms.Size = New-Object System.Drawing.Size(568, 20)
+    $form.Controls.Add($lblTerms)
+
+    $txtTerms = New-Object System.Windows.Forms.TextBox
+    $txtTerms.Multiline = $true; $txtTerms.ScrollBars = 'Vertical'; $txtTerms.AcceptsReturn = $true
+    $txtTerms.Font = New-Object System.Drawing.Font('Consolas', 9.5)
+    $txtTerms.Location = New-Object System.Drawing.Point(16, 132); $txtTerms.Size = New-Object System.Drawing.Size(568, 160)
+    $form.Controls.Add($txtTerms)
+
+    $lblRep = New-Object System.Windows.Forms.Label
+    $lblRep.Text = 'Always fix recurring mishearings (optional, one per line as: wrong -> right):'
+    $lblRep.Font = $bold
+    $lblRep.Location = New-Object System.Drawing.Point(16, 304); $lblRep.Size = New-Object System.Drawing.Size(568, 20)
+    $form.Controls.Add($lblRep)
+
+    $txtRep = New-Object System.Windows.Forms.TextBox
+    $txtRep.Multiline = $true; $txtRep.ScrollBars = 'Vertical'; $txtRep.AcceptsReturn = $true
+    $txtRep.Font = New-Object System.Drawing.Font('Consolas', 9.5)
+    $txtRep.Location = New-Object System.Drawing.Point(16, 328); $txtRep.Size = New-Object System.Drawing.Size(568, 130)
+    $form.Controls.Add($txtRep)
+
+    $status = New-Object System.Windows.Forms.Label
+    $status.Location = New-Object System.Drawing.Point(16, 466); $status.Size = New-Object System.Drawing.Size(568, 22)
+    $status.ForeColor = [System.Drawing.Color]::Firebrick
+    $form.Controls.Add($status)
+
+    $save = New-Button 'Save' 366 496 104; $form.Controls.Add($save)
+    $cancel = New-Button 'Cancel' 480 496 104; $cancel.DialogResult = 'Cancel'; $form.Controls.Add($cancel); $form.CancelButton = $cancel
+
+    $syncEnabled = {
+        $on = $chkEnabled.Checked
+        $chkBuiltins.Enabled = $on; $txtTerms.Enabled = $on; $txtRep.Enabled = $on
+    }
+    $chkEnabled.Add_CheckedChanged($syncEnabled)
+
+    $profileArgs = @(); if ($Profile) { $profileArgs = @('--profile', $Profile) }
+    $raw = Invoke-App (@('scripts\vocabulary.cjs', 'get', '--json') + $profileArgs)
+    try {
+        $data = $raw | ConvertFrom-Json
+        if ($data.error) { throw $data.error }
+        $chkEnabled.Checked = ($data.enabled -ne $false)
+        $chkBuiltins.Checked = ($data.builtins -ne $false)
+        if ($data.builtinCount) { $chkBuiltins.Text = "Include built-in AI and coding words ($($data.builtinCount) terms)" }
+        if ($data.terms) { $txtTerms.Text = (@($data.terms) -join "`r`n") }
+        if ($data.replacements) {
+            $lines = @()
+            foreach ($prop in $data.replacements.PSObject.Properties) { $lines += ($prop.Name + ' -> ' + $prop.Value) }
+            $txtRep.Text = ($lines -join "`r`n")
+        }
+    } catch {
+        $status.Text = 'Could not load current vocabulary: ' + $_.Exception.Message
+    }
+    & $syncEnabled
+
+    $save.Add_Click({
+        $status.Text = ''
+        $terms = @()
+        foreach ($line in ($txtTerms.Text -split "`r?`n")) {
+            $t = $line.Trim()
+            if ($t) { $terms += $t }
+        }
+        $replacements = [ordered]@{}
+        $lineNum = 0
+        foreach ($line in ($txtRep.Text -split "`r?`n")) {
+            $lineNum++
+            $s = $line.Trim()
+            if (-not $s) { continue }
+            $parts = $s -split '\s*(?:->|=>|=)\s*', 2
+            if ($parts.Count -ne 2 -or -not $parts[0].Trim() -or -not $parts[1].Trim()) {
+                $status.Text = "Line $lineNum in replacements must use: wrong -> right"
+                return
+            }
+            $replacements[$parts[0].Trim()] = $parts[1].Trim()
+        }
+        $payload = [ordered]@{
+            enabled = [bool]$chkEnabled.Checked
+            builtins = [bool]$chkBuiltins.Checked
+            terms = @($terms)
+            replacements = $replacements
+        }
+        $tmp = Join-Path $env:TEMP ('confab-vocab-' + $PID + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.json')
+        try {
+            [IO.File]::WriteAllText($tmp, ($payload | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+            $resRaw = Invoke-App (@('scripts\vocabulary.cjs', 'set', '--file', $tmp, '--json') + $profileArgs)
+            $res = $resRaw | ConvertFrom-Json
+            if ($res.error) { $status.Text = 'Could not save: ' + $res.error; return }
+            $form.DialogResult = 'OK'
+            $form.Close()
+        } catch {
+            $status.Text = 'Could not save: ' + $_.Exception.Message
+        } finally {
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        }
+    })
+    [void]$form.ShowDialog()
+}
+
 try {
-    switch ($Mode) { 'agents' { Show-Agents } 'diagnose' { Show-Diagnose } 'uninstall' { Show-Uninstall } }
+    switch ($Mode) { 'agents' { Show-Agents } 'diagnose' { Show-Diagnose } 'uninstall' { Show-Uninstall } 'vocabulary' { Show-Vocabulary } }
 } catch {
     [void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Confab', 'OK', 'Error')
 }

@@ -9,22 +9,86 @@ const MODE_ACTIONS={'mode:talkback':'talkback','mode:off':'off'};
 // The tray's windows (Connect agents, Diagnose, Uninstall): src/ui/dialogs.ps1 in Windows PowerShell, with a hidden
 // console, running the app's scripts with this process's Node.js. Not detached: Windows PowerShell started without
 // any console never runs the script. The uninstaller it starts is its own process and outlives this one.
-const DIALOGS=['agents','diagnose','uninstall'];
-function openDialog(root,mode){
+const DIALOGS=['agents','diagnose','uninstall','vocabulary'];
+function openDialog(root,mode,{profile,onExit}={}){
  const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
- require('node:child_process').spawn(ps,['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(root,'src','ui','dialogs.ps1'),'-Mode',mode,'-Node',process.execPath,'-Root',root],{stdio:'ignore',windowsHide:true,cwd:require('node:os').tmpdir()}).unref();
+ const args=['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(root,'src','ui','dialogs.ps1'),'-Mode',mode,'-Node',process.execPath,'-Root',root];
+ if(profile)args.push('-Profile',profile);
+ const child=require('node:child_process').spawn(ps,args,{stdio:'ignore',windowsHide:true,cwd:require('node:os').tmpdir()});
+ if(onExit)child.once('exit',()=>onExit());
+ child.unref();
+ return child;
 }
 function openReleaseUrl(url){
  if(!isSafeReleaseUrl(url))return;
  const explorer=path.join(process.env.SystemRoot||'C:\\Windows','explorer.exe');
  require('node:child_process').spawn(explorer,[url],{stdio:'ignore',windowsHide:true}).unref();
 }
-async function run(root,{profile=profileApi.profileDir(),createTray,createInput,createAudio,engineFactory,idleMs,clock,holdMs=2000,dialog=openDialog,openUrl=openReleaseUrl,updateCheck}={}){
+// Copies scripts/update.ps1 into %TEMP% and runs it via a detached Node trampoline that spawns Windows PowerShell
+// with a hidden console. A non-detached PowerShell child dies when update.ps1 stops resident.cjs, while a detached
+// PowerShell process has no console and never runs; the detached Node trampoline bridges both cleanly.
+function startSelfUpdate(root,info,{onExit}={}){
+ if(!info||typeof info.version!=='string'||!isSafeReleaseUrl(info.downloadUrl))throw Error('Invalid update manifest.');
+ const src=path.join(root,'scripts','update.ps1');
+ if(!fs.existsSync(src))throw Error('Updater script is missing: '+src);
+ const os=require('node:os');
+ const tempScript=path.join(os.tmpdir(),'confab-update-'+process.pid+'-'+Date.now()+'.ps1');
+ fs.copyFileSync(src,tempScript);
+ const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+ const psArgs=['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',tempScript,'-DownloadUrl',info.downloadUrl,'-Version',info.version,'-CallerPid',String(process.pid),'-SelfCleanup'];
+ if(info.sha256)psArgs.push('-Sha256',info.sha256);
+ if(info.size)psArgs.push('-Size',String(info.size));
+ const trampoline='const {spawn}=require("node:child_process");const [ps,...args]=JSON.parse(process.env.CONFAB_UPDATE_CMD);const c=spawn(ps,args,{stdio:"ignore",windowsHide:true,cwd:process.cwd()});c.once("error",()=>process.exit(1));c.once("exit",code=>process.exit(code??1));';
+ const child=require('node:child_process').spawn(process.execPath,['-e',trampoline],{
+  stdio:'ignore',windowsHide:true,detached:true,cwd:os.tmpdir(),
+  env:{...process.env,CONFAB_UPDATE_CMD:JSON.stringify([ps,...psArgs])}
+ });
+ child.once('error',()=>{try{fs.unlinkSync(tempScript);}catch{}onExit?.(1);});
+ child.once('exit',code=>onExit?.(code??1));
+ child.unref();
+ return child;
+}
+function showUpdateMessage(title,message,kind='Information'){
+ const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+ const script='Add-Type -AssemblyName System.Windows.Forms;[void][System.Windows.Forms.MessageBox]::Show($env:CONFAB_MSG_BODY,$env:CONFAB_MSG_TITLE,"OK",$env:CONFAB_MSG_ICON)';
+ require('node:child_process').spawn(ps,['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',script],{
+  stdio:'ignore',windowsHide:true,cwd:require('node:os').tmpdir(),
+  env:{...process.env,CONFAB_MSG_TITLE:String(title||'Confab'),CONFAB_MSG_BODY:String(message||''),CONFAB_MSG_ICON:kind==='Warning'?'Warning':'Information'}
+ }).unref();
+}
+// Uses a detached Node.js helper (not PowerShell, which cannot run detached without a console) to wait for this
+// resident process to exit and release its single-instance lock, then relaunch resident.cjs with the same root/profile.
+function restartResident(root,profile,{waitPid=process.pid,entry=path.join(root,'src','pc','resident.cjs')}={}){
+ const os=require('node:os');
+ const logOut=path.join(profile,'resident.log');
+ const logErr=path.join(profile,'resident-error.log');
+ const helper=[
+  'const fs=require("node:fs"),{spawn}=require("node:child_process");',
+  'const pid=Number(process.env.CONFAB_RESTART_PID);',
+  'const deadline=Date.now()+15000;',
+  'const alive=()=>{try{process.kill(pid,0);return true;}catch{return false;}};',
+  'function go(){',
+  ' if(pid>0&&alive()&&Date.now()<deadline){setTimeout(go,100);return;}',
+  ' let out="ignore",err="ignore";',
+  ' try{out=fs.openSync(process.env.CONFAB_RESTART_OUT,"w");}catch{}',
+  ' try{err=fs.openSync(process.env.CONFAB_RESTART_ERR,"w");}catch{}',
+  ' spawn(process.execPath,[process.env.CONFAB_RESTART_ENTRY,process.env.CONFAB_RESTART_ROOT,process.env.CONFAB_RESTART_PROFILE],{cwd:process.env.CONFAB_RESTART_ROOT,detached:true,windowsHide:true,stdio:["ignore",out,err]}).unref();',
+  ' if(typeof out==="number")try{fs.closeSync(out);}catch{}',
+  ' if(typeof err==="number")try{fs.closeSync(err);}catch{}',
+  '}',
+  'go();'
+ ].join('');
+ require('node:child_process').spawn(process.execPath,['-e',helper],{
+  stdio:'ignore',windowsHide:true,detached:true,cwd:os.tmpdir(),
+  env:{...process.env,CONFAB_RESTART_PID:String(waitPid),CONFAB_RESTART_ENTRY:entry,CONFAB_RESTART_ROOT:root,CONFAB_RESTART_PROFILE:profile,CONFAB_RESTART_OUT:logOut,CONFAB_RESTART_ERR:logErr}
+ }).unref();
+}
+async function run(root,{profile=profileApi.profileDir(),createTray,createInput,createAudio,engineFactory,idleMs,clock,holdMs=2000,dialog=openDialog,openUrl=openReleaseUrl,installUpdate=startSelfUpdate,restartApp=restartResident,showMessage=showUpdateMessage,updateCheck}={}){
  root=fs.realpathSync(root);profile=path.resolve(profile);const release=require('./single-instance.cjs').acquire(profile);if(!release)return null;
  // The service has no window either: keep hotkeys, audio and the badge off Windows' throttled slow cores (power.cjs).
  const powerThrottlingOff=require('../power.cjs').optOutOfPowerThrottling();
  let token,settings;try{({token}=profileApi.initialize(profile));settings=profileApi.settings(profile);}catch(error){release();throw error;}if(idleMs!==undefined)settings.modelsIdleMs=idleMs;
- const descriptor=path.join(profile,'endpoint.json'),draftDir=path.join(profile,'drafts');let controller,server,timer,closing=false,engine,tray,input,audio,updates;const seen=new Map();
+ const descriptor=path.join(profile,'endpoint.json'),draftDir=path.join(profile,'drafts');let controller,server,timer,closing=false,engine,tray,input,audio,updates,checkingUpdate=false,updating=false;const seen=new Map();
  // Talk-back: replies are spoken only for the turn sent with talk-back dictation (mode 'talkback'),
  // or never (mode 'off'). Prompt text stays in this gate's memory.
  // The cap clearing a forgotten talk-back is logged (no text), so a silent reply can be explained.
@@ -33,14 +97,65 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
  function logGate(entry){try{const file=path.join(profile,'requests.jsonl');fs.appendFileSync(file,JSON.stringify({at:new Date().toISOString(),...entry})+'\n',{mode:0o600});}catch{}}
  async function close(){if(closing)return;closing=true;clearInterval(timer);clearInterval(sweeper);updates?.close();try{if(JSON.parse(fs.readFileSync(descriptor,'utf8')).pid===process.pid)fs.unlinkSync(descriptor);}catch{}if(server){server.closeAllConnections();await new Promise(r=>server.close(r));}try{if(controller)await controller.close();else{input?.close();engine?.close();await audio?.close();await tray?.close();}}finally{release();}}
  function persist(){profileApi.saveSettings(profile,{...settings,readAloud:settings.readMode!=='off'});}
- function state(){return {pid:process.pid,version:VERSION,powerThrottlingOff,speechPowerThrottlingOff:engine?.power??null,phase:controller?.state||'starting',models:engine?.state||'unloaded',normalizerError:engine?.normalizerError||null,readMode:gate.mode,readAloud:gate.mode!=='off',badge:settings.badge,checkUpdates:settings.checkUpdates,updateAvailable:updates?.available||null,fullReply:settings.fullReply,talkback:gate.status().pending,hotkeys:input?.hotkeys?Object.fromEntries(Object.entries(input.hotkeys).map(([action,key])=>[action,key.label])):undefined,hotkeysUnavailable:(input?.missing||[]).map(a=>input.hotkeys?.[a]?.label||a),paused:settings.paused,modelsIdleMs:settings.modelsIdleMs,memory:process.memoryUsage(),...controller?.status()};}
+ function state(){return {pid:process.pid,version:VERSION,powerThrottlingOff,speechPowerThrottlingOff:engine?.power??null,phase:controller?.state||'starting',models:engine?.state||'unloaded',normalizerError:engine?.normalizerError||null,readMode:gate.mode,readAloud:gate.mode!=='off',badge:settings.badge,checkUpdates:settings.checkUpdates,checkingUpdate,updating,updateAvailable:updates?.available||null,fullReply:settings.fullReply,talkback:gate.status().pending,hotkeys:input?.hotkeys?Object.fromEntries(Object.entries(input.hotkeys).map(([action,key])=>[action,key.label])):undefined,hotkeysUnavailable:(input?.missing||[]).map(a=>input.hotkeys?.[a]?.label||a),paused:settings.paused,modelsIdleMs:settings.modelsIdleMs,memory:process.memoryUsage(),...controller?.status()};}
  // Spoken length: the opening (spokenSentences/spokenChars) by default; the whole reply when fullReply is on.
  function spokenLimits(){return settings.fullReply?{sentences:0,chars:0,dateOrder:settings.dateOrder}:{sentences:settings.spokenSentences,chars:settings.spokenChars,dateOrder:settings.dateOrder};}
  function setMode(mode){gate.setMode(mode);settings.readMode=mode;controller.setReadAloud(mode!=='off');}
  async function control(action){
   if(action==='quit'){void close();return;}
-  if(DIALOGS.includes(action)){dialog(root,action);return;}
+  if(action==='restart'){if(updating)return;try{restartApp(root,profile);}catch(error){controller.failure('Could not restart Confab: '+(error.message||'unknown error'));return;}void close();return;}
+  if(DIALOGS.includes(action)){
+   const syncVocabulary=()=>{
+    if(closing)return;
+    const next=profileApi.settings(profile).vocabulary;
+    if(JSON.stringify(next)!==JSON.stringify(settings.vocabulary)){
+     settings.vocabulary=next;
+     engine.reload?.();
+     tray.update(state());
+    }
+   };
+   dialog(root,action,{profile,onExit:action==='vocabulary'?syncVocabulary:undefined});
+   return;
+  }
   if(action==='openUpdate'){if(updates?.available?.url)openUrl(updates.available.url);return;}
+  if(action==='installUpdate'){
+   const info=updates?.available;
+   if(!info||updating)return;
+   updating=true;tray.update({...state()});
+   tray.info?.('Updating Confab to v'+info.version+'. Confab will restart automatically.');
+   try{
+    installUpdate(root,info,{onExit:code=>{
+     if(closing)return;
+     updating=false;tray.update({...state()});
+     if(code!==0)controller.failure('Could not update Confab to v'+info.version+'. Check your internet connection or see %TEMP%\\confab-update.log.');
+    }});
+   }catch(error){
+    updating=false;tray.update({...state()});
+    controller.failure('Could not start Confab update: '+(error.message||'unknown error'));
+   }
+   return;
+  }
+  if(action==='checkNow'){
+   if(checkingUpdate||updating||!updates)return;
+   checkingUpdate=true;tray.update({...state()});
+   try{
+    const res=await updates.checkNow();
+    if(closing)return;
+    if(res?.status==='update'){
+     const msg='Confab v'+res.update.version+' is available.\n\nChoose Updates → Restart to update (v'+res.update.version+') in the tray menu to install it.';
+     showMessage('Confab Updates',msg,'Information');
+    }else if(res?.status==='up-to-date'){
+     const msg='Confab v'+VERSION+' is up to date.';
+     tray.info?.(msg);
+     showMessage('Confab Updates',msg,'Information');
+    }else if(res?.status==='error'){
+     const msg='Could not check for updates. Check your internet connection.';
+     controller.failure(msg);
+     showMessage('Confab Updates',msg,'Warning');
+    }
+   }finally{checkingUpdate=false;if(!closing)tray.update({...state()});}
+   return;
+  }
   if(MODE_ACTIONS[action])setMode(MODE_ACTIONS[action]);
   else if(action==='readAloud')setMode(gate.mode==='off'?'talkback':'off');
   else if(action==='mute'){controller.toggleMute();tray.update({...state()});return;}
@@ -151,7 +266,7 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
   });server.requestTimeout=1000;server.headersTimeout=1000;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});fs.writeFileSync(descriptor,JSON.stringify({pid:process.pid,port:server.address().port,version:VERSION}),{mode:0o600});
   if(updateCheck!==false){
-   updates=new UpdateChecker({profile,currentVersion:VERSION,enabled:settings.checkUpdates,...(clock?{clock}:{}),...(updateCheck&&typeof updateCheck==='object'?updateCheck:{}),onUpdate:info=>{tray.update(state());if(info.notify)tray.info?.('Confab v'+info.version+' is available. Open the tray menu to download it.');}});
+   updates=new UpdateChecker({profile,currentVersion:VERSION,enabled:settings.checkUpdates,...(clock?{clock}:{}),...(updateCheck&&typeof updateCheck==='object'?updateCheck:{}),onUpdate:info=>{tray.update(state());if(info.notify)tray.info?.('Confab v'+info.version+' is available. Click Restart to update in the tray menu to install it.');}});
    updates.start();
   }
   tray.update(state());let tick=0;timer=setInterval(()=>{tray.update(state());if(++tick%15===0)try{input.retryHotkeys?.();}catch{}},1000);process.once('SIGINT',()=>void close());process.once('SIGTERM',()=>void close());
@@ -159,4 +274,4 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
  }catch(e){await close();throw e;}
 }
 if(require.main===module)run(process.argv[2],{profile:process.argv[3]||profileApi.profileDir()}).catch(e=>{process.stderr.write('Confab resident failed: '+e.message+'\n');process.exitCode=1;});
-module.exports={run,VERSION};
+module.exports={run,VERSION,restartResident,startSelfUpdate};
