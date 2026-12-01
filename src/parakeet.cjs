@@ -27,7 +27,7 @@ function createParakeet(modelRoot,variant='tdt-v2',{vocabulary}={}){
   };
   if(terms.length&&vocab.boost>0){
    const {tokenRank,vocabText}=parseTokensFile(tokensFile);
-   const hotwords=formatHotwords(terms,tokenRank,{boost:vocab.boost});
+   const hotwords=formatHotwords(terms,tokenRank,{boost:vocab.boost,userTerms:vocab.terms});
    if(hotwords.count>0){
     tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'confab-asr-'));
     const bpeFile=path.join(tempDir,'bpe.vocab'),hwFile=path.join(tempDir,'hotwords.txt');

@@ -101,10 +101,15 @@ test('post-recognition replacements fix unambiguous coding/agentic mishearings w
     assert.equal(vocab.applyReplacements(s), s);
   }
 
-  // Respects user replacements and disable switches.
+  // Respects user replacements, auto-joins exact space-splits of user terms, and respects disable switches.
   assert.equal(
     vocab.applyReplacements('Check cube vert status.', { replacements: { 'cube vert': 'KubeVirt' } }),
     'Check KubeVirt status.'
+  );
+  assert.equal(
+    vocab.applyReplacements('Hi Swap nil, please swap in the new file.', { terms: ['Swapnil'] }),
+    'Hi Swapnil, please swap in the new file.',
+    'auto-joins exact space-split of user term without touching unrelated words'
   );
   assert.equal(
     vocab.applyReplacements('Open clawed code.', { enabled: false }),
@@ -122,11 +127,14 @@ test('every built-in vocabulary term encodes cleanly against Parakeet tokens.txt
   assert.deepEqual(failed, [], 'Every built-in term must be representable in tokens.txt');
 
   // Unsupported characters (e.g. emoji) are skipped instead of failing.
-  const hw = vocab.formatHotwords(['Claude Code', '🚀invalid', 'Confab'], tokenRank, { boost: 5.0 });
-  assert.equal(hw.count, 2);
-  for (const line of hw.text.trim().split('\n')) {
-    const score = Number(line.split(' :').pop());
-    assert.ok(score > 0 && score <= vocab.MAX_PER_TOKEN_SCORE, `score ${score} out of safe bounds for ${line}`);
+  const hw = vocab.formatHotwords(['Swapnil', 'Claude Code', '🚀invalid', 'Confab'], tokenRank, { boost: 5.0, userTerms: ['Swapnil'] });
+  assert.equal(hw.count, 3);
+  const scores = Object.fromEntries(hw.text.trim().split('\n').map(l => { const [k, v] = l.split(' :'); return [k, Number(v)]; }));
+  assert.ok(scores.Swapnil > 0 && scores.Swapnil <= vocab.USER_MAX_PER_TOKEN_SCORE);
+  assert.ok(scores.Swapnil > scores.Confab || scores.Swapnil >= 1.4, 'user custom terms get stronger boost priority');
+  for (const [k, score] of Object.entries(scores)) {
+    const cap = k === 'Swapnil' ? vocab.USER_MAX_PER_TOKEN_SCORE : vocab.MAX_PER_TOKEN_SCORE;
+    assert.ok(score > 0 && score <= cap, `score ${score} out of safe bounds for ${k}`);
   }
 });
 
@@ -186,6 +194,46 @@ test('vocabulary CLI helper reads and saves custom terms while preserving unrela
     const got = JSON.parse(getRes.stdout);
     assert.deepEqual(got.terms, ['MyProject', 'Swapnil']);
     assert.equal(got.builtinCount, vocab.DEFAULT_TERMS.length);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dialogs.ps1 parses cleanly and saves single-item terms and comma-separated replacement aliases', { skip: process.platform !== 'win32' }, () => {
+  const { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.resolve('test-output/vocab-dialog-'));
+  const tmpPs1 = path.join(dir, 'dialogs-headless.ps1');
+  try {
+    const src = fs.readFileSync(path.resolve('src/ui/dialogs.ps1'), 'utf8');
+    // Verify original dialogs.ps1 syntax with Windows PowerShell parser.
+    const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const syntax = spawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `$err=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('${path.resolve('src/ui/dialogs.ps1').replace(/'/g, "''")}',[ref]$null,[ref]$err);if($err){$err|Out-String;exit 1}`], { encoding: 'utf8' });
+    assert.equal(syntax.status, 0, syntax.stdout + syntax.stderr);
+
+    // Run Show-Vocabulary save handler without opening a visible window (1 term + comma-separated aliases).
+    const vocabIdx = src.indexOf('function Show-Vocabulary');
+    const showIdx = src.indexOf('[void]$form.ShowDialog()', vocabIdx);
+    assert.ok(vocabIdx >= 0 && showIdx > vocabIdx);
+    const patchShow = snippet => src
+      .slice(0, showIdx) + snippet + src.slice(showIdx + '[void]$form.ShowDialog()'.length)
+      .replace("[void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Confab', 'OK', 'Error')", 'Write-Error $_.Exception.ToString(); exit 1');
+
+    fs.writeFileSync(tmpPs1, patchShow(
+      '$txtTerms.Text = "Swapnil"; $txtRep.Text = "Swap Nid, Swap Lin -> Swapnil"; $save.GetType().GetMethod("OnClick", [Reflection.BindingFlags]"Instance,NonPublic").Invoke($save, @([EventArgs]::Empty)); if ($status.Text) { Write-Error $status.Text; exit 1 }; $form.Dispose()'
+    ), 'utf8');
+    const run1 = spawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmpPs1, '-Mode', 'vocabulary', '-Node', process.execPath, '-Root', path.resolve('.'), '-Profile', dir], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(run1.status, 0, run1.stdout + run1.stderr);
+    const saved = profileApi.settings(dir).vocabulary;
+    assert.deepEqual(saved.terms, ['Swapnil']);
+    assert.deepEqual(saved.replacements, { 'Swap Nid': 'Swapnil', 'Swap Lin': 'Swapnil' });
+
+    // Reopen without showing window and verify grouped display text round-trips cleanly.
+    fs.writeFileSync(tmpPs1, patchShow(
+      'Write-Output ("REP=" + $txtRep.Text); $form.Dispose()'
+    ), 'utf8');
+    const run2 = spawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmpPs1, '-Mode', 'vocabulary', '-Node', process.execPath, '-Root', path.resolve('.'), '-Profile', dir], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(run2.status, 0, run2.stdout + run2.stderr);
+    assert.match(run2.stdout, /REP=Swap Nid, Swap Lin -> Swapnil/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

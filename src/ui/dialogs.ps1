@@ -181,67 +181,63 @@ function Show-Diagnose {
     [void]$form.ShowDialog()
 }
 
-# --- Uninstall -----------------------------------------------------------------------------------------------------
-# The uninstaller asks, shows its progress and the summary itself, so the tray, Settings > Apps and uninstall.cmd all
-# open the same windows. It must run as its own process: it stops the service, which ends this one. The copy that setup
-# placed in %LOCALAPPDATA%\Confab\uninstaller is used, the app's own copy only if that is missing.
-function Show-Uninstall {
-    $script = Join-Path $env:LOCALAPPDATA 'Confab\uninstaller\uninstall.ps1'
-    if (-not (Test-Path -LiteralPath $script)) { $script = Join-Path $Root 'scripts\uninstall.ps1' }
-    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $script + '"'), '-Gui') -WorkingDirectory $env:TEMP -WindowStyle Hidden
-}
-
 # --- Custom words --------------------------------------------------------------------------------------------------
 function Show-Vocabulary {
-    $form = New-Form 'Confab - Custom words' 600 540
+    $form = New-Form 'Confab - Custom words' 620 568
     $intro = New-Object System.Windows.Forms.Label
-    $intro.Text = 'Add project names, people, tools or jargon so Confab recognizes them better. Saved changes apply on your next dictation.'
-    $intro.Location = New-Object System.Drawing.Point(16, 12); $intro.Size = New-Object System.Drawing.Size(568, 36)
+    $intro.Text = 'Improve dictation for project names, people, tools or jargon. Saved changes apply on your next dictation.'
+    $intro.Location = New-Object System.Drawing.Point(16, 12); $intro.Size = New-Object System.Drawing.Size(588, 32)
     $form.Controls.Add($intro)
 
     $chkEnabled = New-Object System.Windows.Forms.CheckBox
     $chkEnabled.Text = 'Enable vocabulary biasing and phrase cleanup'
-    $chkEnabled.Location = New-Object System.Drawing.Point(16, 52); $chkEnabled.Size = New-Object System.Drawing.Size(568, 22)
+    $chkEnabled.Location = New-Object System.Drawing.Point(16, 48); $chkEnabled.Size = New-Object System.Drawing.Size(588, 22)
     $chkEnabled.Checked = $true
     $form.Controls.Add($chkEnabled)
 
     $chkBuiltins = New-Object System.Windows.Forms.CheckBox
     $chkBuiltins.Text = 'Include built-in AI and coding words'
-    $chkBuiltins.Location = New-Object System.Drawing.Point(34, 76); $chkBuiltins.Size = New-Object System.Drawing.Size(550, 22)
+    $chkBuiltins.Location = New-Object System.Drawing.Point(34, 72); $chkBuiltins.Size = New-Object System.Drawing.Size(570, 22)
     $chkBuiltins.Checked = $true
     $form.Controls.Add($chkBuiltins)
 
     $lblTerms = New-Object System.Windows.Forms.Label
-    $lblTerms.Text = 'Words and phrases to boost (one per line, e.g. MyProject, Swapnil, KubeVirt):'
+    $lblTerms.Text = 'Words to boost (one per line - helps when dictation is close, e.g. MyProject, KubeVirt):'
     $lblTerms.Font = $bold
-    $lblTerms.Location = New-Object System.Drawing.Point(16, 108); $lblTerms.Size = New-Object System.Drawing.Size(568, 20)
+    $lblTerms.Location = New-Object System.Drawing.Point(16, 104); $lblTerms.Size = New-Object System.Drawing.Size(588, 20)
     $form.Controls.Add($lblTerms)
 
     $txtTerms = New-Object System.Windows.Forms.TextBox
     $txtTerms.Multiline = $true; $txtTerms.ScrollBars = 'Vertical'; $txtTerms.AcceptsReturn = $true
     $txtTerms.Font = New-Object System.Drawing.Font('Consolas', 9.5)
-    $txtTerms.Location = New-Object System.Drawing.Point(16, 132); $txtTerms.Size = New-Object System.Drawing.Size(568, 160)
+    $txtTerms.Location = New-Object System.Drawing.Point(16, 128); $txtTerms.Size = New-Object System.Drawing.Size(588, 148)
     $form.Controls.Add($txtTerms)
 
     $lblRep = New-Object System.Windows.Forms.Label
-    $lblRep.Text = 'Always fix recurring mishearings (optional, one per line as: wrong -> right):'
+    $lblRep.Text = 'Always fix recurring mishearings (one per line: wrong -> right, or a, b -> right):'
     $lblRep.Font = $bold
-    $lblRep.Location = New-Object System.Drawing.Point(16, 304); $lblRep.Size = New-Object System.Drawing.Size(568, 20)
+    $lblRep.Location = New-Object System.Drawing.Point(16, 288); $lblRep.Size = New-Object System.Drawing.Size(588, 20)
     $form.Controls.Add($lblRep)
+
+    $lblRepHint = New-Object System.Windows.Forms.Label
+    $lblRepHint.Text = 'Use this for names or jargon that still transcribe wrong after boosting (e.g. cube vert, q bert -> KubeVirt).'
+    $lblRepHint.ForeColor = [System.Drawing.Color]::DimGray
+    $lblRepHint.Location = New-Object System.Drawing.Point(16, 309); $lblRepHint.Size = New-Object System.Drawing.Size(588, 20)
+    $form.Controls.Add($lblRepHint)
 
     $txtRep = New-Object System.Windows.Forms.TextBox
     $txtRep.Multiline = $true; $txtRep.ScrollBars = 'Vertical'; $txtRep.AcceptsReturn = $true
     $txtRep.Font = New-Object System.Drawing.Font('Consolas', 9.5)
-    $txtRep.Location = New-Object System.Drawing.Point(16, 328); $txtRep.Size = New-Object System.Drawing.Size(568, 130)
+    $txtRep.Location = New-Object System.Drawing.Point(16, 333); $txtRep.Size = New-Object System.Drawing.Size(588, 146)
     $form.Controls.Add($txtRep)
 
     $status = New-Object System.Windows.Forms.Label
-    $status.Location = New-Object System.Drawing.Point(16, 466); $status.Size = New-Object System.Drawing.Size(568, 22)
+    $status.Location = New-Object System.Drawing.Point(16, 488); $status.Size = New-Object System.Drawing.Size(588, 22)
     $status.ForeColor = [System.Drawing.Color]::Firebrick
     $form.Controls.Add($status)
 
-    $save = New-Button 'Save' 366 496 104; $form.Controls.Add($save)
-    $cancel = New-Button 'Cancel' 480 496 104; $cancel.DialogResult = 'Cancel'; $form.Controls.Add($cancel); $form.CancelButton = $cancel
+    $save = New-Button 'Save' 386 520 104; $form.Controls.Add($save)
+    $cancel = New-Button 'Cancel' 500 520 104; $cancel.DialogResult = 'Cancel'; $form.Controls.Add($cancel); $form.CancelButton = $cancel
 
     $syncEnabled = {
         $on = $chkEnabled.Checked
@@ -259,8 +255,17 @@ function Show-Vocabulary {
         if ($data.builtinCount) { $chkBuiltins.Text = "Include built-in AI and coding words ($($data.builtinCount) terms)" }
         if ($data.terms) { $txtTerms.Text = (@($data.terms) -join "`r`n") }
         if ($data.replacements) {
+            # Group aliases sharing the same target value as "wrong 1, wrong 2 -> right".
+            $byTarget = [ordered]@{}
+            foreach ($prop in $data.replacements.PSObject.Properties) {
+                $target = [string]$prop.Value
+                if (-not $byTarget.Contains($target)) { $byTarget[$target] = New-Object System.Collections.ArrayList }
+                [void]$byTarget[$target].Add([string]$prop.Name)
+            }
             $lines = @()
-            foreach ($prop in $data.replacements.PSObject.Properties) { $lines += ($prop.Name + ' -> ' + $prop.Value) }
+            foreach ($entry in $byTarget.GetEnumerator()) {
+                $lines += ((@($entry.Value) -join ', ') + ' -> ' + $entry.Key)
+            }
             $txtRep.Text = ($lines -join "`r`n")
         }
     } catch {
@@ -286,7 +291,13 @@ function Show-Vocabulary {
                 $status.Text = "Line $lineNum in replacements must use: wrong -> right"
                 return
             }
-            $replacements[$parts[0].Trim()] = $parts[1].Trim()
+            $right = $parts[1].Trim()
+            $aliases = @($parts[0] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            if (-not $aliases.Count) {
+                $status.Text = "Line $lineNum in replacements must use: wrong -> right"
+                return
+            }
+            foreach ($left in $aliases) { $replacements[$left] = $right }
         }
         $payload = [ordered]@{
             enabled = [bool]$chkEnabled.Checked
@@ -309,6 +320,16 @@ function Show-Vocabulary {
         }
     })
     [void]$form.ShowDialog()
+}
+
+# --- Uninstall -----------------------------------------------------------------------------------------------------
+# The uninstaller asks, shows its progress and the summary itself, so the tray, Settings > Apps and uninstall.cmd all
+# open the same windows. It must run as its own process: it stops the service, which ends this one. The copy that setup
+# placed in %LOCALAPPDATA%\Confab\uninstaller is used, the app's own copy only if that is missing.
+function Show-Uninstall {
+    $script = Join-Path $env:LOCALAPPDATA 'Confab\uninstaller\uninstall.ps1'
+    if (-not (Test-Path -LiteralPath $script)) { $script = Join-Path $Root 'scripts\uninstall.ps1' }
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $script + '"'), '-Gui') -WorkingDirectory $env:TEMP -WindowStyle Hidden
 }
 
 try {

@@ -22,7 +22,9 @@ const fs = require('node:fs');
 const ENV = 'CONFAB_VOCABULARY';
 const DEFAULT_BOOST = 5.0;
 const BOOST_RANGE = [0, 8];
-const MAX_PER_TOKEN_SCORE = 1.25;
+const MAX_PER_TOKEN_SCORE = 1.15;
+const USER_BOOST_MULTIPLIER = 1.4;
+const USER_MAX_PER_TOKEN_SCORE = 1.45;
 const MAX_TERMS = 500;
 const MAX_REPLACEMENTS = 200;
 const MAX_PHRASE_CHARS = 80;
@@ -136,16 +138,15 @@ function resolve(value) {
 
   const seen = new Set();
   const terms = [];
-  if (Array.isArray(v.terms)) {
-    for (const item of v.terms) {
-      const clean = sanitizeTerm(item);
-      if (!clean) continue;
-      const k = clean.toLowerCase();
-      if (seen.has(k)) continue;
-      seen.add(k);
-      terms.push(clean);
-      if (terms.length >= MAX_TERMS) break;
-    }
+  const rawTerms = Array.isArray(v.terms) ? v.terms : (typeof v.terms === 'string' ? [v.terms] : []);
+  for (const item of rawTerms) {
+    const clean = sanitizeTerm(item);
+    if (!clean) continue;
+    const k = clean.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    terms.push(clean);
+    if (terms.length >= MAX_TERMS) break;
   }
 
   const replacements = {};
@@ -236,17 +237,23 @@ function encodeBpe(phrase, tokenRank) {
 }
 
 // Build sherpa-onnx hotwords file contents with length-normalized per-token scores.
-function formatHotwords(terms, tokenRank, { boost = DEFAULT_BOOST } = {}) {
+// Explicit userTerms receive a stronger boost ceiling than built-in terms so custom names/jargon take priority.
+function formatHotwords(terms, tokenRank, { boost = DEFAULT_BOOST, userTerms = [] } = {}) {
   const target = Math.min(BOOST_RANGE[1], Math.max(BOOST_RANGE[0], Number.isFinite(boost) ? boost : DEFAULT_BOOST));
   if (target <= 0) return { text: '', count: 0 };
+  const userSet = new Set(userTerms.map(t => sanitizeTerm(t).toLowerCase()).filter(Boolean));
+  const userTarget = Math.min(BOOST_RANGE[1], target * USER_BOOST_MULTIPLIER);
   const lines = [];
   for (const raw of terms) {
     const clean = sanitizeTerm(raw);
     if (!clean) continue;
     const pieces = encodeBpe(clean, tokenRank);
     if (!pieces || !pieces.length) continue;
-    const perToken = Math.min(MAX_PER_TOKEN_SCORE, target / pieces.length);
-    lines.push(`${clean} :${perToken.toFixed(2)}`);
+    const isUser = userSet.has(clean.toLowerCase());
+    const score = isUser
+      ? Math.min(USER_MAX_PER_TOKEN_SCORE, userTarget / pieces.length)
+      : Math.min(MAX_PER_TOKEN_SCORE, target / pieces.length);
+    lines.push(`${clean} :${score.toFixed(2)}`);
   }
   return { text: lines.length ? lines.join('\n') + '\n' : '', count: lines.length };
 }
@@ -265,13 +272,32 @@ function compileUserRules(replacements) {
   });
 }
 
+// Parakeet frequently splits unfamiliar single-word names/jargon at a syllable boundary
+// (e.g. "Swapnil" -> "Swap nil"). Auto-collapse exact case-insensitive space-splits of explicit
+// single-word user terms (5+ ASCII letters) while leaving unrelated words untouched.
+function compileUserSplitRules(terms) {
+  const rules = [];
+  for (const term of terms || []) {
+    if (!/^[A-Za-z]{5,}$/.test(term)) continue;
+    const splits = [];
+    for (let i = 2; i <= term.length - 2; i++) {
+      splits.push(escapeRegExp(term.slice(0, i)) + '\\s+' + escapeRegExp(term.slice(i)));
+    }
+    if (splits.length) {
+      rules.push([new RegExp('\\b(?:' + splits.join('|') + ')\\b', 'gi'), () => term]);
+    }
+  }
+  return rules;
+}
+
 function applyReplacements(text, settings) {
   if (typeof text !== 'string' || !text) return text;
   const cfg = resolve(settings);
   if (!cfg.enabled) return text;
   let out = text;
-  // User replacements run first so explicit user overrides win over built-in rules.
+  // User replacements run first, then exact space-split joins for user terms, then built-in rules.
   for (const [re, fn] of compileUserRules(cfg.replacements)) out = out.replace(re, fn);
+  for (const [re, fn] of compileUserSplitRules(cfg.terms)) out = out.replace(re, fn);
   if (cfg.builtins) {
     for (const [re, fn] of BUILTIN_RULES) out = out.replace(re, fn);
   }
@@ -296,6 +322,7 @@ module.exports = {
   DEFAULT_BOOST,
   BOOST_RANGE,
   MAX_PER_TOKEN_SCORE,
+  USER_MAX_PER_TOKEN_SCORE,
   DEFAULT_TERMS,
   resolve,
   effectiveTerms,

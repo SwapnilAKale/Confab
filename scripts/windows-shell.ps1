@@ -87,7 +87,19 @@ function Install-Staged([object[]]$Pairs) {
 # renamed for removal. Safe to delete: the installation itself never depends on them.
 function Remove-InterruptedLeftovers([string]$Base) {
     if (-not (Test-Path -LiteralPath $Base)) { return }
-    Remove-Item -LiteralPath (Join-Path $Base 'staging') -Recurse -Force -ErrorAction SilentlyContinue
+    $stagingDir = Join-Path $Base 'staging'
+    if (Test-Path -LiteralPath $stagingDir) {
+        $callerRoot = if ($PSScriptRoot) { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')) } else { '' }
+        $stagingFull = [IO.Path]::GetFullPath($stagingDir).TrimEnd('\') + '\'
+        if ($callerRoot -and $callerRoot.StartsWith($stagingFull, [StringComparison]::OrdinalIgnoreCase)) {
+            $keep = $callerRoot.Substring($stagingFull.Length).Split('\')[0]
+            Get-ChildItem -LiteralPath $stagingDir -Force -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -ne $keep } |
+                ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+        } else {
+            Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
     foreach ($dir in @($Base, (Join-Path $Base 'runtime'), (Join-Path $Base 'app'), (Join-Path $Base 'app\assets'))) {
         Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(old|removing)-[0-9a-f]{8}$' } |
             ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }

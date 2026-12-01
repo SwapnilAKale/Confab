@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto'),{spawnSync}=require('node:child_process');
+const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto'),{spawn,spawnSync}=require('node:child_process');
 const updater=require('../src/pc/update-check.cjs');
 const packager=require('../scripts/package-release.cjs');
 const ROOT=path.resolve(__dirname,'..');
@@ -201,4 +201,73 @@ test('package-release builds Confab-vX.Y.Z.zip and latest.json with sha256/size 
   const setupCmd=fs.readFileSync(path.join(unpacked,'setup.cmd'),'utf8');
   assert.ok(setupCmd.includes('\r\n'),'setup.cmd keeps Windows CRLF line endings');
  }
+});
+
+test('update.ps1 downloads, verifies SHA-256/size, extracts outside Confab staging, and preserves source if called from staging',{skip:process.platform!=='win32'},async t=>{
+ const dir=scratch('self-update-e2e');
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const localApp=path.join(dir,'localappdata');
+ const stagingKeep=path.join(localApp,'Confab','staging','update-keep');
+ const stagingStale=path.join(localApp,'Confab','staging','stale');
+ fs.mkdirSync(path.join(stagingKeep,'scripts'),{recursive:true});
+ fs.mkdirSync(stagingStale,{recursive:true});
+ fs.copyFileSync(path.join(ROOT,'scripts','windows-shell.ps1'),path.join(stagingKeep,'scripts','windows-shell.ps1'));
+ const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+ const keepCheck=spawnSync(ps,['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',`. '${path.join(stagingKeep,'scripts','windows-shell.ps1')}'; Remove-InterruptedLeftovers '${path.join(localApp,'Confab')}'`],{encoding:'utf8',windowsHide:true});
+ assert.equal(keepCheck.status,0,keepCheck.stderr);
+ assert.equal(fs.existsSync(stagingKeep),true,'Remove-InterruptedLeftovers must preserve its own staging source folder');
+ assert.equal(fs.existsSync(stagingStale),false,'stale staging folders are still removed');
+
+ // Build a minimal update archive whose setup.ps1 simulates Remove-InterruptedLeftovers + verifies its files remain intact.
+ const srcArchiveRoot=path.join(dir,'archive-src');
+ fs.mkdirSync(path.join(srcArchiveRoot,'scripts'),{recursive:true});
+ fs.mkdirSync(path.join(srcArchiveRoot,'assets'),{recursive:true});
+ fs.writeFileSync(path.join(srcArchiveRoot,'assets','live-models.json'),'{}');
+ fs.copyFileSync(path.join(ROOT,'scripts','windows-shell.ps1'),path.join(srcArchiveRoot,'scripts','windows-shell.ps1'));
+ const marker=path.join(dir,'setup-ran.json');
+ fs.writeFileSync(path.join(srcArchiveRoot,'scripts','setup.ps1'),[
+  'param([string]$Agents = "ask")',
+  '$ErrorActionPreference = "Stop"',
+  '$base = Join-Path $env:LOCALAPPDATA "Confab"',
+  'New-Item -ItemType Directory -Path (Join-Path $base "staging\\old-leftover") -Force | Out-Null',
+  '. (Join-Path $PSScriptRoot "windows-shell.ps1")',
+  'Remove-InterruptedLeftovers $base',
+  '$alive = Test-Path -LiteralPath (Join-Path $PSScriptRoot "windows-shell.ps1")',
+  `[IO.File]::WriteAllText(${JSON.stringify(marker)}, (@{ agents = $Agents; source = $PSScriptRoot; alive = $alive } | ConvertTo-Json -Compress))`
+ ].join('\r\n'));
+ const zipPath=path.join(dir,'Confab-v9.9.9.zip');
+ const tar=path.join(process.env.SystemRoot||'C:\\Windows','System32','tar.exe');
+ assert.equal(spawnSync(tar,['-a','-cf',zipPath,'-C',srcArchiveRoot,'.']).status,0);
+ const zipBytes=fs.readFileSync(zipPath);
+ const zipSha=crypto.createHash('sha256').update(zipBytes).digest('hex');
+
+ const srv=http.createServer((req,res)=>{
+  res.writeHead(200,{'content-type':'application/zip','content-length':zipBytes.length});
+  res.end(zipBytes);
+ });
+ await new Promise(r=>srv.listen(0,'127.0.0.1',r));
+ t.after(()=>new Promise(r=>srv.close(r)));
+
+ const url='http://127.0.0.1:'+srv.address().port+'/Confab-v9.9.9.zip';
+ const runRes=await new Promise((resolve,reject)=>{
+  const child=spawn(ps,[
+   '-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',
+   '-File',path.join(ROOT,'scripts','update.ps1'),
+   '-DownloadUrl',url,'-Version','9.9.9','-Sha256',zipSha,'-Size',String(zipBytes.length)
+  ],{
+   stdio:['ignore','pipe','pipe'],
+   windowsHide:true,
+   env:{...process.env,LOCALAPPDATA:localApp,CONFAB_ALLOW_LOCAL_UPDATE:'1',CONFAB_UPDATE_NO_UI:'1'}
+  });
+  let stdout='',stderr='';
+  child.stdout.on('data',d=>{stdout+=d;});
+  child.stderr.on('data',d=>{stderr+=d;});
+  child.on('error',reject);
+  child.on('close',status=>resolve({status,stdout,stderr}));
+ });
+ assert.equal(runRes.status,0,runRes.stdout+'\n'+runRes.stderr);
+ const ran=JSON.parse(fs.readFileSync(marker,'utf8'));
+ assert.equal(ran.agents,'none');
+ assert.equal(ran.alive,true);
+ assert.equal(ran.source.toLowerCase().startsWith(localApp.toLowerCase()),false,'update.ps1 must extract outside LOCALAPPDATA\\Confab');
 });

@@ -16,9 +16,8 @@ $log = Join-Path $env:TEMP 'confab-update.log'
 try { Start-Transcript -LiteralPath $log -Force | Out-Null } catch { }
 
 $base = Join-Path $env:LOCALAPPDATA 'Confab'
-$downloads = Join-Path $base 'downloads'
-$staging = Join-Path $base 'staging'
-$extract = Join-Path $staging ('update-' + $PID)
+$work = Join-Path $env:TEMP ('confab-update-' + $PID)
+$extract = Join-Path $work 'extract'
 $zip = $null
 $part = $null
 $stoppedCaller = $false
@@ -62,8 +61,8 @@ try {
     $tar = Join-Path $system32 'tar.exe'
     $ps = Join-Path $system32 'WindowsPowerShell\v1.0\powershell.exe'
 
-    New-Item -ItemType Directory -Path $downloads, $staging -Force | Out-Null
-    $zip = Join-Path $downloads ("Confab-v$Version.zip")
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    $zip = Join-Path $work ("Confab-v$Version.zip")
     $part = $zip + '.part'
     Remove-Item -LiteralPath $part, $extract -Recurse -Force -ErrorAction SilentlyContinue
 
@@ -143,9 +142,7 @@ try {
     Show-Failure $reason
     $exitCode = 1
 } finally {
-    if ($part) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
-    if ($zip) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
-    Remove-Item -LiteralPath $extract -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     try { Stop-Transcript | Out-Null } catch { }
     if ($SelfCleanup -and $PSCommandPath -and $PSCommandPath.StartsWith($env:TEMP, [StringComparison]::OrdinalIgnoreCase)) {
         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
