@@ -33,7 +33,7 @@ test('PC engine factory: pronunciation is the Node normaliser, so no Python ever
 });
 test('PC engine factory without a profile uses the built-in speech defaults',()=>{
  const factory=require('../src/pc/engine-factory.cjs'),os=require('os'),fs=require('fs'),path=require('path');
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'lv-root-'));try{const e=factory.makeEngine(root);assert.equal(e.ttsThreads,6);assert.equal(e.modelRoot,path.resolve('assets/models'));e.close();}finally{fs.rmSync(root,{recursive:true,force:true});}
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'lv-root-'));try{const e=factory.makeEngine(root);assert.equal(e.ttsThreads,4);assert.equal(e.modelRoot,path.resolve('assets/models'));e.close();}finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 test('a model-load failure reaches the press as "Speech models could not load: <reason>"',async t=>{
  const lazy=new LazySpeechEngine(()=>({warmup:async()=>{throw Error('Local asr-manual worker exited.');},close(){}}));t.after(()=>lazy.close());

@@ -21,7 +21,12 @@ test('tray receives direct shell callbacks and posted callbacks through the same
  try{
   assert.deepEqual(labels(menu),['Confab: models loaded / paused','','Read-aloud (Off)','Shortcuts (paused)','Status badge near pointer','','Custom words…','Connect agents…','Diagnose…','Updates','','Restart Confab','Uninstall Confab…','Quit Confab']);
   const readSub=subMenu(menu,2),shortSub=subMenu(menu,3),updSub=subMenu(menu,9);
-  assert.deepEqual(labels(readSub),['Talk-back only','Off','','Read full reply']);
+  assert.deepEqual(labels(readSub),['Talk-back only','Off','','Read full reply','','Voice (Heart)…','Speed (1×)']);
+  assert.equal(state(readSub,18,0)&3,0,'Voice dialog item is enabled');
+  const speedSub=subMenu(readSub,6);
+  assert.deepEqual(labels(speedSub),['0.5×','0.75×','1×','1.25×','1.5×','1.75×','2×']);
+  assert.equal(state(speedSub,202,0)&8,8,'default speed 1x is checked');
+  assert.equal(state(speedSub,202,0)&0x200,0x200,'speeds are radio items');
   assert.deepEqual(labels(shortSub),['Dictate: Ctrl+Shift+8','Talk-back: Ctrl+Shift+T','Cancel: Ctrl+Shift+6','Arm text box: Ctrl+Shift+9 (in use elsewhere)','','Pause hotkeys','Mute voice mode (tap Ctrl+Shift)']);
   assert.deepEqual(labels(updSub),['Restart to update','Check for updates…','','Check for updates automatically']);
   assert.equal(state(menu,17,0)&3,0,'Custom words is enabled');
@@ -40,7 +45,7 @@ test('tray receives direct shell callbacks and posted callbacks through the same
   assert.equal(state(menu,16,0)&3,0,'Restart Confab is enabled');
   assert.equal(state(menu,3,0)&3,0);
  }finally{destroy(menu);}
- tray.update({models:'loaded',readMode:'talkback',fullReply:true,checkUpdates:false,updateAvailable:{version:'0.9.0',url:'https://github.com/SwapnilAKale/Confab/releases/tag/v0.9.0'}});const full=tray.buildMenu();try{assert.equal(label(full,2),'Read-aloud (Talk-back)');assert.equal(label(full,9),'Updates (v0.9.0 available)');assert.equal(label(subMenu(full,9),0),'Restart to update (v0.9.0)');assert.equal(state(full,11,0)&8,8,'full reply is checked when on');assert.equal(state(full,12,0)&8,0,'automatic update check is unchecked when off');assert.equal(state(full,13,0)&3,0,'Restart to update is enabled when an update is available');}finally{destroy(full);}
+ tray.update({models:'loaded',readMode:'talkback',fullReply:true,tts:{voice:'am_michael',sid:16,speed:1.5,silenceScale:0.2},checkUpdates:false,updateAvailable:{version:'0.9.0',url:'https://github.com/SwapnilAKale/Confab/releases/tag/v0.9.0'}});const full=tray.buildMenu();try{assert.equal(label(full,2),'Read-aloud (Talk-back)');const readFull=subMenu(full,2);assert.equal(label(readFull,5),'Voice (Michael)…');assert.equal(label(readFull,6),'Speed (1.5×)');assert.equal(state(subMenu(readFull,6),204,0)&8,8,'selected speed 1.5x is checked');assert.equal(label(full,9),'Updates (v0.9.0 available)');assert.equal(label(subMenu(full,9),0),'Restart to update (v0.9.0)');assert.equal(state(full,11,0)&8,8,'full reply is checked when on');assert.equal(state(full,12,0)&8,0,'automatic update check is unchecked when off');assert.equal(state(full,13,0)&3,0,'Restart to update is enabled when an update is available');}finally{destroy(full);}
  tray.update({models:'loaded',readMode:'talkback',updating:true,checkingUpdate:true,updateAvailable:{version:'0.9.0',url:'https://github.com/SwapnilAKale/Confab/releases/tag/v0.9.0'}});const busy=tray.buildMenu();try{assert.equal(label(busy,9),'Updates (updating to v0.9.0…)');assert.equal(label(subMenu(busy,9),0),'Updating to v0.9.0…');assert.equal(state(busy,13,0)&1,1,'Restart to update is disabled while updating');assert.equal(state(busy,15,0)&1,1,'Check for updates is disabled while checking');assert.equal(state(busy,16,0)&1,1,'Restart Confab is disabled while updating');}finally{destroy(busy);}
  assert.deepEqual(errors,[]);tray.close();tray.close();
 });

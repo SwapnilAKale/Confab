@@ -4,12 +4,13 @@ const profileApi=require('./profile.cjs'),crypto=require('node:crypto');
 // Constant-time bearer check.
 function secureEqual(a,b){if(typeof a!=='string'||typeof b!=='string')return false;const aa=Buffer.from(a),bb=Buffer.from(b);return aa.length===bb.length&&crypto.timingSafeEqual(aa,bb);}
 const {PcController}=require('./controller.cjs'),{LazySpeechEngine}=require('./lazy-engine.cjs'),{TalkbackGate}=require('./talkback.cjs'),{UpdateChecker,isSafeReleaseUrl}=require('./update-check.cjs');
+const ttsSettings=require('../tts-settings.cjs');
 const VERSION=require('../../package.json').version;
 const MODE_ACTIONS={'mode:talkback':'talkback','mode:off':'off'};
 // The tray's windows (Connect agents, Diagnose, Uninstall): src/ui/dialogs.ps1 in Windows PowerShell, with a hidden
 // console, running the app's scripts with this process's Node.js. Not detached: Windows PowerShell started without
 // any console never runs the script. The uninstaller it starts is its own process and outlives this one.
-const DIALOGS=['agents','diagnose','uninstall','vocabulary'];
+const DIALOGS=['agents','diagnose','uninstall','vocabulary','voice'];
 function openDialog(root,mode,{profile,onExit}={}){
  const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
  const args=['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(root,'src','ui','dialogs.ps1'),'-Mode',mode,'-Node',process.execPath,'-Root',root];
@@ -97,7 +98,7 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
  function logGate(entry){try{const file=path.join(profile,'requests.jsonl');fs.appendFileSync(file,JSON.stringify({at:new Date().toISOString(),...entry})+'\n',{mode:0o600});}catch{}}
  async function close(){if(closing)return;closing=true;clearInterval(timer);clearInterval(sweeper);updates?.close();try{if(JSON.parse(fs.readFileSync(descriptor,'utf8')).pid===process.pid)fs.unlinkSync(descriptor);}catch{}if(server){server.closeAllConnections();await new Promise(r=>server.close(r));}try{if(controller)await controller.close();else{input?.close();engine?.close();await audio?.close();await tray?.close();}}finally{release();}}
  function persist(){profileApi.saveSettings(profile,{...settings,readAloud:settings.readMode!=='off'});}
- function state(){return {pid:process.pid,version:VERSION,powerThrottlingOff,speechPowerThrottlingOff:engine?.power??null,phase:controller?.state||'starting',models:engine?.state||'unloaded',normalizerError:engine?.normalizerError||null,readMode:gate.mode,readAloud:gate.mode!=='off',badge:settings.badge,checkUpdates:settings.checkUpdates,checkingUpdate,updating,updateAvailable:updates?.available||null,fullReply:settings.fullReply,talkback:gate.status().pending,hotkeys:input?.hotkeys?Object.fromEntries(Object.entries(input.hotkeys).map(([action,key])=>[action,key.label])):undefined,hotkeysUnavailable:(input?.missing||[]).map(a=>input.hotkeys?.[a]?.label||a),paused:settings.paused,modelsIdleMs:settings.modelsIdleMs,memory:process.memoryUsage(),...controller?.status()};}
+ function state(){return {pid:process.pid,version:VERSION,powerThrottlingOff,speechPowerThrottlingOff:engine?.power??null,phase:controller?.state||'starting',models:engine?.state||'unloaded',normalizerError:engine?.normalizerError||null,readMode:gate.mode,readAloud:gate.mode!=='off',tts:settings.tts,badge:settings.badge,checkUpdates:settings.checkUpdates,checkingUpdate,updating,updateAvailable:updates?.available||null,fullReply:settings.fullReply,talkback:gate.status().pending,hotkeys:input?.hotkeys?Object.fromEntries(Object.entries(input.hotkeys).map(([action,key])=>[action,key.label])):undefined,hotkeysUnavailable:(input?.missing||[]).map(a=>input.hotkeys?.[a]?.label||a),paused:settings.paused,modelsIdleMs:settings.modelsIdleMs,memory:process.memoryUsage(),...controller?.status()};}
  // Spoken length: the opening (spokenSentences/spokenChars) by default; the whole reply when fullReply is on.
  function spokenLimits(){return settings.fullReply?{sentences:0,chars:0,dateOrder:settings.dateOrder}:{sentences:settings.spokenSentences,chars:settings.spokenChars,dateOrder:settings.dateOrder};}
  function setMode(mode){gate.setMode(mode);settings.readMode=mode;controller.setReadAloud(mode!=='off');}
@@ -114,7 +115,16 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
      tray.update(state());
     }
    };
-   dialog(root,action,{profile,onExit:action==='vocabulary'?syncVocabulary:undefined});
+   const syncTts=()=>{
+    if(closing)return;
+    const next=profileApi.settings(profile).tts;
+    if(JSON.stringify(next)!==JSON.stringify(settings.tts)){
+     settings.tts=next;
+     engine.setTts?.(settings.tts);
+     tray.update(state());
+    }
+   };
+   dialog(root,action,{profile,onExit:action==='vocabulary'?syncVocabulary:action==='voice'?syncTts:undefined});
    return;
   }
   if(action==='openUpdate'){if(updates?.available?.url)openUrl(updates.available.url);return;}
@@ -160,6 +170,8 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
   else if(action==='readAloud')setMode(gate.mode==='off'?'talkback':'off');
   else if(action==='mute'){controller.toggleMute();tray.update({...state()});return;}
   else if(action==='fullReply'){settings.fullReply=!settings.fullReply;controller.spoken=spokenLimits();}
+  else if(action.startsWith('voice:')){settings.tts=ttsSettings.resolve({...settings.tts,voice:action.slice(6)});engine.setTts?.(settings.tts);}
+  else if(action.startsWith('speed:')){settings.tts=ttsSettings.resolve({...settings.tts,speed:Number(action.slice(6))});engine.setTts?.(settings.tts);}
   else if(action==='badge'){settings.badge=!settings.badge;tray.setBadgeEnabled?.(settings.badge);}
   else if(action==='checkUpdates'){settings.checkUpdates=!settings.checkUpdates;updates?.setEnabled(settings.checkUpdates);}
   else if(action==='pause'){const paused=!settings.paused;await controller.setPaused(paused);settings.paused=controller.paused;}
@@ -236,12 +248,31 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
   const optionalId=(value,reason)=>{if(value===undefined||value===null)return null;if(typeof value!=='string'||!value||value.length>200)throw invalid(reason);return value;};
   server=http.createServer(async(req,res)=>{
    // Reject browser requests before authentication. No CORS and no browser endpoints.
-   const route=['/health','/event','/requests'].includes(req.url)?req.url:'other';
+   const route=['/health','/event','/requests','/tts-preview','/tts-settings'].includes(req.url)?req.url:'other';
    if(req.headers.origin!==undefined||req.headers['sec-fetch-site']!==undefined||req.method==='OPTIONS'){respond(res,403,{accepted:false,reason:'browser_request'},{route});return;}
    if(req.headers.host!=='127.0.0.1:'+server.address().port){respond(res,403,{accepted:false,reason:'bad_host'},{route});return;}
    if(!secureEqual(req.headers.authorization,'Bearer '+token)){respond(res,403,{accepted:false,reason:'unauthorized'},{route});return;}
    if(req.method==='GET'&&req.url==='/health'){res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify({...state(),requests:{...counters,byReason:{...counters.byReason}},lastRejected}));return;}
    if(req.method==='GET'&&req.url==='/requests'){res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify({requests:recent}));return;}
+   if(req.method==='POST'&&(req.url==='/tts-preview'||req.url==='/tts-settings')){
+    try{
+     let body='';for await(const chunk of req){body+=chunk;if(body.length>16384)throw invalid('too_large');}
+     let data={};if(body.trim()){try{data=JSON.parse(body.replace(/^\uFEFF/,''));}catch{throw invalid('invalid_json');}}
+     if(!data||typeof data!=='object'||Array.isArray(data))throw invalid('invalid_request');
+     if(req.url==='/tts-settings'){
+      settings.tts=ttsSettings.resolve({...settings.tts,...data});
+      engine.setTts?.(settings.tts);persist();tray.update({...state()});
+      res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify({ok:true,tts:settings.tts}));
+      return;
+     }
+     if(data.stop){controller.previewVoice({stop:true});res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify({ok:true,stopped:true}));return;}
+     const previewTts=ttsSettings.resolve({...settings.tts,...data});
+     const previewText=typeof data.text==='string'&&data.text.trim()?data.text.trim().slice(0,300):undefined;
+     controller.previewVoice({text:previewText,tts:previewTts});
+     res.writeHead(202,{'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify({ok:true,tts:previewTts}));
+    }catch(error){res.writeHead(400,{'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify({ok:false,reason:error.reason||'invalid_request'}));}
+    return;
+   }
    if(req.method!=='POST'||req.url!=='/event'){respond(res,404,{accepted:false,reason:'not_found'},{route});return;}
    const meta={route};
    try{

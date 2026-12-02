@@ -25,6 +25,7 @@ const BOOST_RANGE = [0, 8];
 const MAX_PER_TOKEN_SCORE = 1.15;
 const USER_BOOST_MULTIPLIER = 1.4;
 const USER_MAX_PER_TOKEN_SCORE = 1.45;
+const PRIORITY_BUILTIN_TERMS = new Set(['confab']);
 const MAX_TERMS = 500;
 const MAX_REPLACEMENTS = 200;
 const MAX_PHRASE_CHARS = 80;
@@ -92,7 +93,7 @@ const BUILTIN_RULES = [
   [/\b(agentic)\s+floor\b/gi, (_, a) => a + ' workflow'],
   [/\b(agentic)\s+floors\b/gi, (_, a) => a + ' workflows'],
   [/\b(agentic)\s+work\s+flow(s?)\b/gi, (_, a, s) => a + ' workflow' + s],
-  [/\bcon\s+fab\b/gi, () => 'Confab'],
+  [/\b(?:con\s+fab|compath|conpath|confap|confav|consab)\b/gi, () => 'Confab'],
   [/\bsuperbase\b/gi, () => 'Supabase'],
   [/\bantropic\b/gi, () => 'Anthropic'],
   [/\blang\s+graph\b/gi, () => 'LangGraph'],
@@ -237,7 +238,7 @@ function encodeBpe(phrase, tokenRank) {
 }
 
 // Build sherpa-onnx hotwords file contents with length-normalized per-token scores.
-// Explicit userTerms receive a stronger boost ceiling than built-in terms so custom names/jargon take priority.
+// Explicit userTerms (and Confab's own name) receive a stronger boost ceiling than general built-ins.
 function formatHotwords(terms, tokenRank, { boost = DEFAULT_BOOST, userTerms = [] } = {}) {
   const target = Math.min(BOOST_RANGE[1], Math.max(BOOST_RANGE[0], Number.isFinite(boost) ? boost : DEFAULT_BOOST));
   if (target <= 0) return { text: '', count: 0 };
@@ -249,8 +250,9 @@ function formatHotwords(terms, tokenRank, { boost = DEFAULT_BOOST, userTerms = [
     if (!clean) continue;
     const pieces = encodeBpe(clean, tokenRank);
     if (!pieces || !pieces.length) continue;
-    const isUser = userSet.has(clean.toLowerCase());
-    const score = isUser
+    const key = clean.toLowerCase();
+    const isPriority = userSet.has(key) || PRIORITY_BUILTIN_TERMS.has(key);
+    const score = isPriority
       ? Math.min(USER_MAX_PER_TOKEN_SCORE, userTarget / pieces.length)
       : Math.min(MAX_PER_TOKEN_SCORE, target / pieces.length);
     lines.push(`${clean} :${score.toFixed(2)}`);

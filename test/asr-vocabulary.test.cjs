@@ -77,7 +77,7 @@ test('post-recognition replacements fix unambiguous coding/agentic mishearings w
   assert.equal(vocab.applyReplacements('Open clawed code and check the agentic floor.'), 'Open Claude Code and check the agentic workflow.');
   assert.equal(vocab.applyReplacements('Words like claud code and agentic work flow.'), 'Words like Claude Code and agentic workflow.');
   assert.equal(vocab.applyReplacements('Use clawed desktop or clawed opus for this.'), 'Use Claude desktop or Claude opus for this.');
-  assert.equal(vocab.applyReplacements('Add it to con fab and deploy on superbase.'), 'Add it to Confab and deploy on Supabase.');
+  assert.equal(vocab.applyReplacements('Add it to con fab and explain how Compath works on superbase.'), 'Add it to Confab and explain how Confab works on Supabase.');
   assert.equal(vocab.applyReplacements('Use lang graph and type script in the code base.'), 'Use LangGraph and TypeScript in the codebase.');
   assert.equal(vocab.applyReplacements('Sub agent updated the docker file, git ignore, and ts config.'), 'Subagent updated the Dockerfile, gitignore, and tsconfig.');
   assert.equal(vocab.applyReplacements('Use shadkin, low-ra, and jubiter with asinka weight and ask key to fix the raise condition.'), 'Use shadcn, LoRA, and Jupyter with async await and ASCII to fix the race condition.');
@@ -127,13 +127,14 @@ test('every built-in vocabulary term encodes cleanly against Parakeet tokens.txt
   assert.deepEqual(failed, [], 'Every built-in term must be representable in tokens.txt');
 
   // Unsupported characters (e.g. emoji) are skipped instead of failing.
-  const hw = vocab.formatHotwords(['Swapnil', 'Claude Code', '🚀invalid', 'Confab'], tokenRank, { boost: 5.0, userTerms: ['Swapnil'] });
-  assert.equal(hw.count, 3);
+  const hw = vocab.formatHotwords(['Swapnil', 'Claude Code', '🚀invalid', 'Confab', 'Supabase'], tokenRank, { boost: 5.0, userTerms: ['Swapnil'] });
+  assert.equal(hw.count, 4);
   const scores = Object.fromEntries(hw.text.trim().split('\n').map(l => { const [k, v] = l.split(' :'); return [k, Number(v)]; }));
   assert.ok(scores.Swapnil > 0 && scores.Swapnil <= vocab.USER_MAX_PER_TOKEN_SCORE);
-  assert.ok(scores.Swapnil > scores.Confab || scores.Swapnil >= 1.4, 'user custom terms get stronger boost priority');
+  assert.ok(scores.Confab > vocab.MAX_PER_TOKEN_SCORE && scores.Confab <= vocab.USER_MAX_PER_TOKEN_SCORE, 'Confab gets priority boost');
+  assert.ok(scores.Swapnil > scores.Supabase, 'user custom terms get stronger boost priority than general built-ins');
   for (const [k, score] of Object.entries(scores)) {
-    const cap = k === 'Swapnil' ? vocab.USER_MAX_PER_TOKEN_SCORE : vocab.MAX_PER_TOKEN_SCORE;
+    const cap = (k === 'Swapnil' || k === 'Confab') ? vocab.USER_MAX_PER_TOKEN_SCORE : vocab.MAX_PER_TOKEN_SCORE;
     assert.ok(score > 0 && score <= cap, `score ${score} out of safe bounds for ${k}`);
   }
 });

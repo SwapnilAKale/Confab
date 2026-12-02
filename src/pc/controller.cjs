@@ -91,7 +91,7 @@ class PcController {
  failure(message){this.lastError=message;this.notificationAccepted=this.notify.failure(message);}
  // The voice key's label for messages, from the input's hotkeys.
  voiceKey(){return this.input.hotkeys?.voice?.label||'the voice mode key';}
- cancelSpeech(){this.selfEcho.stop();if(this.spokenEcho&&this.spokenEcho.endedAt===null)this.spokenEcho.endedAt=Date.now();this.generation++;if(this.lastSpeech&&['queued','synthesizing','playing'].includes(this.lastSpeech.state))this.lastSpeech={state:'cancelled',reason:'new_input_or_stop'};this.audio.stopPlayback();this.refreshBadge();}
+ cancelSpeech(){this.selfEcho.stop();if(this.spokenEcho&&this.spokenEcho.endedAt===null)this.spokenEcho.endedAt=Date.now();this.generation++;if(this.lastSpeech&&['queued','synthesizing','playing'].includes(this.lastSpeech.state))this.lastSpeech={state:'cancelled',reason:'new_input_or_stop'};this.engine.cancelSpeech?.();this.audio.stopPlayback();this.refreshBadge();}
  async startCapture({talkback=false}={}){
   // A press during startup waits for it instead of being dropped.
   if(this.state==='loading'&&this.readying)await this.readying.catch(()=>{});
@@ -127,6 +127,7 @@ class PcController {
    const mode=await this.audio.start(pcm=>{if(this.capture!==capture)return;this.metrics.frames++;if(capture.muted)pcm=Buffer.alloc(pcm.length);for(let i=0;i+1<pcm.length;i+=2){const sample=pcm.readInt16LE(i)/32768;capture.samples++;capture.peak=Math.max(capture.peak,Math.abs(sample));capture.sumSquares+=sample*sample;}capture.meter.push(pcm,this.clock());this.engine.audio(capture.id,pcm);},{communications:true});
    if(this.closed||this.capture!==capture)return;
    capture.live=true;capture.liveAt=Date.now();capture.echoCancel=(mode?.communications??this.audio.captureMode?.communications)===true;this.lastVoice={echoCancel:capture.echoCancel,startedAt:capture.liveAt};
+   if(this.readAloud)this.engine.prewarm?.('tts');
    void this.cue('cue',true);this.refreshBadge();this.lastMicStartMs=Date.now()-capture.pressedAt;
   }catch(error){
    if(this.capture!==capture)return;this.capture=null;this.state='ready';try{this.engine.cancel(capture.id);}catch{}await this.input.request('voice-reset');
@@ -274,7 +275,7 @@ class PcController {
  async finish(capture){
   clearTimeout(capture.deadline);clearTimeout(capture.limit);const text=capture.parts.join(' ');this.metrics.transcripts++;this.lastCapture={samples:capture.samples,peak:capture.peak,rms:capture.samples?Math.sqrt(capture.sumSquares/capture.samples):0,recognized:!!text};
   // Talk-back drafts are recorded in memory for turn matching whether pasted or left on the clipboard.
-  if(text&&capture.talkback){try{this.onTalkback(text);}catch{}}
+  if(text&&capture.talkback){try{this.onTalkback(text);}catch{}if(this.readAloud)this.engine.prewarm?.('tts');}
   if(text){this.pendingDraft=text;try{this.saveDraft(text);}catch{}await delay(Math.max(0,800-(Date.now()-this.endedAt)));if(this.closed||this.capture!==capture)return;
    const result=await this.input.insert(text,this.autoSend);this.lastInsertion=result;
    // Why a dictation was not pasted (codes only): the refusal, the check that failed, and whether the box was
@@ -324,7 +325,7 @@ class PcController {
    const begin=()=>{playing=true;mark('playbackStartMs');this.selfEcho.startReply();const now=Date.now();audioRunsOutAt=now+bufferedSec*1000;for(const m of entry.marks)if(m.at===null)m.at=now+m.offset*1000;this.lastSpeech={state:'playing'};this.refreshBadge();const rate=buffered.find(isPcm16)?.readUInt32LE(24);if(this.audio.stream&&rate&&buffered.every(w=>isPcm16(w)&&w.readUInt32LE(24)===rate))stream=this.audio.stream(rate);for(const wav of buffered)emit(wav);buffered=[];};
    let doneUnits=0;
    for(const [index,unit] of units.entries()){
-    if(!live())break;const parts=[];const rest=await this.engine.synthesize(unit,{onChunk:w=>parts.push(w),isCancelled:()=>!live(),partLimit:160,normalize});if(!live())break;
+    if(!live())break;const parts=[];const rest=await this.engine.synthesize(unit,{onChunk:w=>parts.push(w),isCancelled:()=>!live(),partLimit:160,maxChunkSamples:Infinity,normalize});if(!live())break;
     mark('firstUnitMs');
     if(playing){timing.maxPauseMs=Math.max(timing.maxPauseMs,Date.now()-audioRunsOutAt);audioRunsOutAt=Math.max(audioRunsOutAt,Date.now());}
     const wavs=joinWavs([...parts,...(rest||[])]);entry.marks.push({index,sec:wavs.reduce((n,w)=>n+wavSeconds(w),0),at:playing?audioRunsOutAt:null,offset:playing?null:bufferedSec});
@@ -336,6 +337,29 @@ class PcController {
    timing.synthesisMs=Date.now()-started;timing.audioMs=Math.round(doneSec*1000);timing.realTimeFactor=doneSec?Math.round(timing.synthesisMs/1000/doneSec*100)/100:null;
    if(stream)await stream.end();await playback;mark('finishedMs');echo.endedAt=Date.now();if(generation===this.generation){this.metrics.played++;this.lastSpeech={state:'completed'};}
   }).catch(()=>{if(!this.closed){this.lastSpeech={state:'failed',stage:this.lastSpeech?.state};this.failure('Reply read-aloud failed. Check your speakers and speech models.');}}).finally(()=>{this.replies=this.replies.filter(e=>e!==entry);if(this.spokenEcho&&this.spokenEcho.endedAt===null)this.spokenEcho.endedAt=Date.now();this.pendingReplies--;this.refreshBadge();});return true;
+ }
+ // Plays a short voice sample through the shared engine and audio output without touching reply metrics or talk-back.
+ previewVoice({text="Hello, this is Confab reading your agent's reply aloud.",tts,stop=false}={}){
+  this.cancelSpeech();
+  if(stop)return true;
+  const sample=String(text||'').trim();if(!sample)return false;
+  const generation=this.generation,live=()=>!this.closed&&generation===this.generation;
+  this.speech=this.speech.then(async()=>{
+   if(!live())return;
+   const parts=[];
+   const rest=await this.engine.synthesize(sample,{onChunk:w=>parts.push(w),isCancelled:()=>!live(),partLimit:160,maxChunkSamples:Infinity,tts});
+   if(!live())return;
+   const wavs=joinWavs([...parts,...(rest||[])]);
+   const rate=wavs.find(isPcm16)?.readUInt32LE(24);
+   if(this.audio.stream&&rate&&wavs.every(w=>isPcm16(w)&&w.readUInt32LE(24)===rate)){
+    const stream=this.audio.stream(rate);
+    for(const wav of wavs){if(!live())break;stream.write(wav.subarray(44));}
+    await stream.end();
+   }else{
+    for(const wav of wavs){if(!live())break;await this.audio.playWav(wav);}
+   }
+  }).catch(()=>{});
+  return true;
  }
  status(){return {badgeState:this.badgeState().name,lastMicStartMs:this.lastMicStartMs,lastReply:this.lastReply,state:this.state,metrics:{...this.metrics},lastInsertion:this.lastInsertion,lastRefusal:this.lastRefusal||null,lastCapture:this.lastCapture,lastSpeech:this.lastSpeech,voice:this.capture?.voice?{on:true,muted:this.capture.muted===true,echoCancel:this.capture.echoCancel===true,interrupt:this.voiceBargeIn(),resumePending:!!this.capture.resume,selfEcho:this.selfEcho.status()}:{on:false},lastVoice:this.lastVoice||null,lastError:this.lastError,notificationAccepted:this.notificationAccepted};}
  async setPaused(paused){this.paused=paused;this.cancelSpeech();if(paused)await this.cancelCapture();if(this.input.setPaused?.(paused)===false){this.paused=true;this.failure('Dictation shortcut is in use. Close the other dictation instance before resuming.');return false;}return true;}

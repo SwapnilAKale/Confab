@@ -99,7 +99,9 @@ test('spoken opening: first prose paragraph, at most N sentences and M character
  assert.equal(spokenOpening(reply,{sentences:3,chars:60}).text,'The fix is in and all tests pass.','character cap ends at a whole sentence');
  assert.deepEqual(spokenOpening('Short answer.'),{text:'Short answer.',cut:false});
  assert.equal(spokenOpening('# Title\n\nOpening line after the heading.\n\n- list').text,'Opening line after the heading.');
- assert.equal(spokenOpening('Intro line:\n- first\n- second').text,'Intro line:','a list ends the opening');
+ assert.deepEqual(spokenOpening('Intro line:\n- first\n- second'),{text:'Intro line: first. second.',cut:false},'a short colon lead-in includes its opening list items');
+ assert.deepEqual(spokenOpening('Intro line.\n\n- first\n- second'),{text:'Intro line.',cut:true},'a complete prose paragraph still stops before a following list');
+ assert.deepEqual(spokenOpening('## Summary\n- one\n- two\n- three\n- four',{sentences:3,chars:400}),{text:'one. two. three.',cut:true},'a list-first reply reads up to the sentence limit and flags cut');
  assert.deepEqual(spokenOpening(reply,{sentences:0,chars:0}),{text:reply,cut:false},'0 and 0 = full reply');});
 test('spoken reply: paths and code in the opening are said in a short form, never silencing the reply',()=>{const {spokenReply}=require('../src/pc/reply-text.cjs');
  assert.deepEqual(spokenReply('I added the rule. I saved a backup as `settings.json.bak` in your folder. They apply to new sessions.\n\n- details',{sentences:3,chars:400}),{ok:true,text:'I added the rule. I saved a backup as settings dot json dot bak in your folder. They apply to new sessions. Full reply on screen.',opening:true});

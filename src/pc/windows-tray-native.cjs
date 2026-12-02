@@ -44,6 +44,17 @@ function trayIcon(){
 const wide = (text,n) => Array.from({length:n},(_,i)=>i<Math.min(text.length,n-1)?text.charCodeAt(i):0);
 // Read-aloud modes as radio items: menu id, mode, label.
 const MODES=[[4,'talkback','Talk-back only'],[6,'off','Off']];
+const ttsSettings=require('../tts-settings.cjs');
+const SPEED_ITEMS=ttsSettings.SPEEDS.map((speed,i)=>({menuId:200+i,speed,label:ttsSettings.speedLabel(speed)}));
+const MENU_ACTIONS=Object.freeze({
+ 2:'pause',3:'quit',7:'badge',8:'agents',9:'diagnose',10:'uninstall',11:'fullReply',12:'checkUpdates',13:'installUpdate',14:'mute',15:'checkNow',16:'restart',17:'vocabulary',18:'voice',
+ ...Object.fromEntries(MODES.map(([id,mode])=>[id,'mode:'+mode])),
+ ...Object.fromEntries(SPEED_ITEMS.map(s=>[s.menuId,'speed:'+s.speed]))
+});
+function actionForMenuId(id){return MENU_ACTIONS[id]||null;}
+function speedEntries(currentSpeed){
+ return SPEED_ITEMS.map(s=>[0x200|(Math.abs(currentSpeed-s.speed)<0.001?8:0),s.menuId,s.label]);
+}
 // Informational rows for the registered shortcuts, from the service's live key set (custom keys included).
 const HOTKEY_ROWS=[['capture','Dictate'],['talkback','Talk-back'],['voice','Voice mode'],['disarm','Cancel'],['arm','Arm text box']];
 function hotkeyRows(state){const keys=state.hotkeys||{},missing=state.hotkeysUnavailable||[];return HOTKEY_ROWS.filter(([action])=>keys[action]).map(([action,name])=>[2,0,name+': '+keys[action]+(missing.includes(keys[action])?' (in use elsewhere)':'')]);}
@@ -88,10 +99,20 @@ class NativeTray {
  info(text){if(this.closed)return false;return !!fn.notify(1,{...this.data,flags:16,infoFlags:1,info:wide(text,256)});}
  buildSubmenu(entries){
   const sub=fn.popup();if(!sub)throw Error('Could not create a Confab submenu.');
+  const unattached=[];
   try{
-   for(const [flags,id,text] of entries)if(!fn.append(sub,flags,id,text))throw Error('Could not populate a Confab submenu.');
+   for(const entry of entries){
+    if(Array.isArray(entry)){
+     const [flags,id,text]=entry;
+     if(!fn.append(sub,flags,id,text))throw Error('Could not populate a Confab submenu.');
+    }else if(entry&&entry.submenu){
+     const child=this.buildSubmenu(entry.items);unattached.push(child);
+     if(!fn.appendSubmenu(sub,0x10,child,entry.submenu))throw Error('Could not attach a Confab submenu.');
+     unattached.pop();
+    }
+   }
    return sub;
-  }catch(error){fn.destroyMenu(sub);throw error;}
+  }catch(error){for(const child of unattached)fn.destroyMenu(child);fn.destroyMenu(sub);throw error;}
  }
  buildMenu(){
   const menu=fn.popup();if(!menu)throw Error('Could not create the Confab menu.');
@@ -100,13 +121,16 @@ class NativeTray {
   const addItems=entries=>{for(const [flags,id,text] of entries)if(!fn.append(menu,flags,id,text))throw Error('Could not populate the Confab menu.');};
   try {
    const rows=hotkeyRows(this.state);
+   const tts=ttsSettings.resolve(this.state.tts);
    const readLabel='Read-aloud ('+(this.state.readMode==='off'?'Off':'Talk-back')+')';
+   const voiceLabel='Voice ('+ttsSettings.voiceName(tts.voice)+')…';
+   const speedLabel='Speed ('+ttsSettings.speedLabel(tts.speed)+')';
    const shortcutsLabel=this.state.paused?'Shortcuts (paused)':this.state.voice?.on?(this.state.voice.muted?'Shortcuts (voice muted)':'Shortcuts (voice on)'):'Shortcuts';
    const updatesLabel=this.state.updating&&this.state.updateAvailable?.version?'Updates (updating to v'+this.state.updateAvailable.version+'…)':this.state.updateAvailable?.version?'Updates (v'+this.state.updateAvailable.version+' available)':'Updates';
    const updateRow=this.state.updating&&this.state.updateAvailable?.version?[1,13,'Updating to v'+this.state.updateAvailable.version+'…']:this.state.updateAvailable?.version?[0,13,'Restart to update (v'+this.state.updateAvailable.version+')']:[1,13,'Restart to update'];
    const checkNowRow=[this.state.checkingUpdate||this.state.updating?1:0,15,this.state.checkingUpdate?'Checking for updates…':'Check for updates…'];
    addItems([[2,0,'Confab: models '+this.state.models+(this.state.paused?' / paused':'')],[0x800,0,null]]);
-   addSubmenu(readLabel,[...MODES.map(([id,mode,label])=>[0x200|(this.state.readMode===mode?8:0),id,label]),[0x800,0,null],[this.state.fullReply?8:0,11,'Read full reply']]);
+   addSubmenu(readLabel,[...MODES.map(([id,mode,label])=>[0x200|(this.state.readMode===mode?8:0),id,label]),[0x800,0,null],[this.state.fullReply?8:0,11,'Read full reply'],[0x800,0,null],[0,18,voiceLabel],{submenu:speedLabel,items:speedEntries(tts.speed)}]);
    addSubmenu(shortcutsLabel,[...rows,...(rows.length?[[0x800,0,null]]:[]),[this.state.paused?8:0,2,'Pause hotkeys'],[(this.state.voice?.muted?8:0)|(this.state.voice?.on?0:1),14,'Mute voice mode (tap Ctrl+Shift)']]);
    addItems([[this.state.badge===false?0:8,7,'Status badge near pointer'],[0x800,0,null],[0,17,'Custom words…'],[0,8,'Connect agents…'],[0,9,'Diagnose…']]);
    addSubmenu(updatesLabel,[updateRow,checkNowRow,[0x800,0,null],[this.state.checkUpdates===false?0:8,12,'Check for updates automatically']]);
@@ -122,7 +146,7 @@ class NativeTray {
    fn.foreground(this.window);
    const chosen=fn.track(menu,0x100|0x2,p.x,p.y,0,this.window,null);
    fn.post(this.window,0,0,0);
-   const action=({2:'pause',3:'quit',7:'badge',8:'agents',9:'diagnose',10:'uninstall',11:'fullReply',12:'checkUpdates',13:'installUpdate',14:'mute',15:'checkNow',16:'restart',17:'vocabulary',...Object.fromEntries(MODES.map(([id,mode])=>[id,'mode:'+mode]))})[chosen];if(action)this.onAction(action);
+   const action=actionForMenuId(chosen);if(action)this.onAction(action);
   }catch(error){this.onError(error.message);}
   finally{if(menu)fn.destroyMenu(menu);this.menuOpen=false;}
  }
@@ -136,4 +160,4 @@ class NativeTray {
   if(this.callback)k.unregister(this.callback);
  }
 }
-module.exports={NativeTray,CALLBACK_MESSAGE,hotkeyRows};
+module.exports={NativeTray,CALLBACK_MESSAGE,hotkeyRows,SPEED_ITEMS,actionForMenuId};

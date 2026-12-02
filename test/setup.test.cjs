@@ -74,11 +74,11 @@ test('ensure fetches every source kind, accepts only listed bytes, and skips ver
 });
 test('the live model manifest names a checked download source for every file',()=>{
  const m=models.manifest(path.join(__dirname,'..'));
- assert.deepEqual(m.pieces.map(p=>p.path),['assets/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8','assets/models/silero-vad','assets/models/kokoro-multi-lang-v1_0']);
+ assert.deepEqual(m.pieces.map(p=>p.path),['assets/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8','assets/models/silero-vad','assets/models/vits-piper-en_US-ljspeech-high','assets/models/vits-piper-en_GB-cori-high']);
  const silero=m.pieces.find(p=>p.path==='assets/models/silero-vad');
  assert.deepEqual(silero.files.map(x=>x.path).sort(),['LICENSE','silero_vad.onnx'],'the model ships with its MIT licence');
  for(const url of Object.values(silero.download.extra))assert.match(url,/\/snakers4\/silero-vad\/[0-9a-f]{40}\//,'pinned to a commit, not a branch or tag');
- assert.deepEqual(m.retired.map(r=>r.path),['assets/moonshine-engine','assets/models/moonshine-medium-streaming-en']);
+ assert.deepEqual(m.retired.map(r=>r.path),['assets/moonshine-engine','assets/models/moonshine-medium-streaming-en','assets/models/kokoro-multi-lang-v1_0']);
  for(const p of m.pieces){
   assert.ok(p.download,p.name+' has a download source');
   if(p.download.archive)assert.match(p.download.archive.sha256,/^[0-9a-f]{64}$/);
@@ -103,7 +103,7 @@ test('installed hooks run the bundled Node.js runtime when setup installed one',
  assert.throws(()=>hooks.command('codex','Stop',{node:'C:\\Users\\A B\\node.exe',adapter:'C:\\x\\adapter.cjs',shortPath:()=>null}),/no short.*Nothing was changed/);
 });
 test('Claude Code is found in the Claude desktop app when no standalone copy is installed, newest version first',()=>{
- const home=scratch('claude-desktop'),local=path.join(home,'Local'),env={...process.env,LOCALAPPDATA:local,APPDATA:path.join(home,'Roaming'),PATH:''},opts={home,env,profile:path.join(home,'profile'),processes:[]};
+ const home=scratch('claude-desktop'),local=path.join(home,'Local'),env={...process.env,LOCALAPPDATA:local,APPDATA:path.join(home,'Roaming'),PATH:'',Path:''},opts={home,env,profile:path.join(home,'profile'),processes:[]};
  assert.equal(agents.status('claude-code',opts).state,'not-installed');
  const exe=version=>{const dir=path.join(local,'Claude-Data','claude_x','claude-code',version,'b1');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'claude.exe'),'');return path.join(dir,'claude.exe');};
  const older=exe('2.1.99'),newer=exe('2.1.317');
@@ -115,7 +115,7 @@ test('Claude Code is found in the Claude desktop app when no standalone copy is 
  assert.equal(agents.claudeBinary({home,env}),path.join(cli,'claude.exe'));
 });
 test('a running Claude Code is found wherever it is installed, and the desktop app window (also Claude.exe) is not mistaken for it',()=>{
- const home=scratch('claude-running'),env={...process.env,LOCALAPPDATA:path.join(home,'Local'),APPDATA:path.join(home,'Roaming'),PATH:''};
+ const home=scratch('claude-running'),env={...process.env,LOCALAPPDATA:path.join(home,'Local'),APPDATA:path.join(home,'Roaming'),PATH:'',Path:''};
  const file=(dir,text)=>{fs.mkdirSync(path.join(home,dir),{recursive:true});fs.writeFileSync(path.join(home,dir,'claude.exe'),text);return path.join(home,dir,'claude.exe');};
  const window=file('Apps/Claude/app','electron app'),code=file('Somewhere/else/claude-code/9.9','... CLAUDE_CONFIG_DIR ...');
  const running=[{name:'claude.exe',started:1,path:window},{name:'claude.exe',started:2,path:null},{name:'claude.exe',started:3,path:code}];
@@ -125,7 +125,7 @@ test('a running Claude Code is found wherever it is installed, and the desktop a
 });
 test('agent status: not connected, connected, untrusted Codex, a hook from another folder, and needs restart',()=>{
  const home=scratch('agents-home'),profile=path.join(home,'profile');
- const env={...process.env,LOCALAPPDATA:path.join(home,'Local'),PATH:''};
+ const env={...process.env,LOCALAPPDATA:path.join(home,'Local'),PATH:'',Path:''};
  fs.mkdirSync(path.join(home,'.codex'),{recursive:true});
  // Codex "installed": a codex.exe carrying the marker its support check looks for.
  const bin=path.join(home,'Local','OpenAI','Codex','bin','x');fs.mkdirSync(bin,{recursive:true});fs.writeFileSync(path.join(bin,'codex.exe'),'last_assistant_message');
@@ -172,7 +172,7 @@ test('agent status: not connected, connected, untrusted Codex, a hook from anoth
 });
 
 test('uninstall first checks, changing nothing, that every agent file can be restored',t=>{
- const home=scratch('agents-check'),env={...process.env,LOCALAPPDATA:path.join(home,'Local'),PATH:''};
+ const home=scratch('agents-check'),env={...process.env,LOCALAPPDATA:path.join(home,'Local'),PATH:'',Path:''};
  const saved=process.env.CLAUDE_CONFIG_DIR;delete process.env.CLAUDE_CONFIG_DIR;t.after(()=>{if(saved!==undefined)process.env.CLAUDE_CONFIG_DIR=saved;});
  fs.mkdirSync(path.join(home,'.codex'),{recursive:true});
  const bin=path.join(home,'Local','OpenAI','Codex','bin','x');fs.mkdirSync(bin,{recursive:true});fs.writeFileSync(path.join(bin,'codex.exe'),'last_assistant_message');
@@ -254,7 +254,7 @@ test('the repository keeps the checksummed notice files in Unix line endings on 
 });
 
 test('Claude Code connected through another Confab copy that is still there is connected; a missing one needs Connect',t=>{
- const home=scratch('agents-claude-elsewhere'),env={...process.env,LOCALAPPDATA:path.join(home,'Local'),PATH:''},profile=path.join(home,'profile');
+ const home=scratch('agents-claude-elsewhere'),env={...process.env,LOCALAPPDATA:path.join(home,'Local'),PATH:'',Path:''},profile=path.join(home,'profile');
  const saved=process.env.CLAUDE_CONFIG_DIR;delete process.env.CLAUDE_CONFIG_DIR;t.after(()=>{if(saved!==undefined)process.env.CLAUDE_CONFIG_DIR=saved;});
  const {loadMapping}=require('../src/adapters/hooks/adapter.cjs'),plugin=loadMapping('claude-code').install.plugin,id=plugin.name+'@'+plugin.marketplace;
  const other=path.join(home,'installed-confab'),source=path.join(other,plugin.path);

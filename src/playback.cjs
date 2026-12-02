@@ -34,7 +34,7 @@ class AudioCache{
 }
 class Playback{
  constructor({synthesize,emit,onMemory=()=>{},memory={},bufferLimit=5}){Object.assign(this,{synthesize,emit,onMemory,bufferLimit});this.epoch=0;this.queue=[];this.inFlight=null;this.buffered=new Map();this.stopped=new Map();this.cache=new AudioCache();this.memory={heard:[],last:null,interrupted:null,...memory};this.memory.positions ||= {};for(const point of [this.memory.last,this.memory.interrupted])if(point&&!this.memory.positions['host:'+point.id])this.memory.positions['host:'+point.id]={...point};if(this.memory.spokenVersion!==2){for(const point of [this.memory.last,this.memory.localLast,this.memory.interrupted,...Object.values(this.memory.positions)])if(point)point.offsetSeconds=0;this.memory.spokenVersion=2;}this.metrics=[];this.playId=0;}
- key(text){return crypto.createHash('sha256').update('kokoro-sid3-speed1-markdown-v2\0'+text).digest('hex');}
+ key(text){return crypto.createHash('sha256').update('piper-ljspeech-speed1-markdown-v2\0'+text).digest('hex');}
  stop(){for(const job of this.buffered.values())this.stopped.set(job.epoch+':'+job.replyId+':'+job.index,job);while(this.stopped.size>32)this.stopped.delete(this.stopped.keys().next().value);this.epoch++;this.queue=[];this.buffered.clear();this.emit({type:'playback-stop',epoch:this.epoch});}
  enqueue(reply,{start=0,local=false,remember=!local,owner=local?'local':'agent',offsetSeconds=0}={}){
   const chunks=speechChunks(reply.text),projection=spokenProjection(reply.text);let offset=0;const spoken=chunks.map(text=>{const value=projection.slice(offset,offset+text.length).replace(/\s+/g,' ').trim();offset+=text.length;return value;});const queuedAt=Date.now(),playId=++this.playId;

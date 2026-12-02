@@ -176,7 +176,7 @@ else {
     $newApp = Join-Path $staging 'app'
     Remove-Item -LiteralPath $newApp -Recurse -Force -ErrorAction SilentlyContinue
     $dirs = @('src', 'scripts', 'docs', 'assets\notices')
-    $files = @('package.json', 'package-lock.json', 'README.md', 'THIRD_PARTY_NOTICES.md', 'setup.cmd', 'uninstall.cmd', 'assets\live-models.json', 'assets\runtime.json', 'assets\app.ico')
+    $files = @('package.json', 'package-lock.json', 'README.md', 'THIRD_PARTY_NOTICES.md', 'setup.cmd', 'uninstall.cmd', 'assets\live-models.json', 'assets\runtime.json', 'assets\app.ico', 'assets\english-words.txt.gz')
     foreach ($dir in $dirs) {
         & (Join-Path $system32 'robocopy.exe') (Join-Path $source $dir) (Join-Path $newApp $dir) /E /NJH /NJS /NFL /NDL /NP /R:2 /W:1 /XD __pycache__ | Out-Null
         if ($LASTEXITCODE -ge 8) { Fail ('could not copy ' + $dir + ' (robocopy exit ' + $LASTEXITCODE + ').') }

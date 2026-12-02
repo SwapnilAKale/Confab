@@ -7,7 +7,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 
 // Kept in sync with the copy list in scripts/setup.ps1, plus LICENSE for the distributed archive.
 const RELEASE_DIRS=['src','scripts','docs','assets/notices'];
-const RELEASE_FILES=['package.json','package-lock.json','README.md','THIRD_PARTY_NOTICES.md','LICENSE','setup.cmd','uninstall.cmd','assets/live-models.json','assets/runtime.json','assets/app.ico'];
+const RELEASE_FILES=['package.json','package-lock.json','README.md','THIRD_PARTY_NOTICES.md','LICENSE','setup.cmd','uninstall.cmd','assets/live-models.json','assets/runtime.json','assets/app.ico','assets/english-words.txt.gz'];
 const EXCLUDED_NAMES=new Set(['__pycache__']);
 
 function repoSlug(pkg){

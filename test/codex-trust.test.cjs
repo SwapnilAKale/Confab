@@ -6,7 +6,7 @@ const codexTrust=require('../src/setup/codex-trust.cjs'),agents=require('../src/
 const FAKE=path.join(__dirname,'helpers','fake-codex-app-server.cjs'),OUT=path.join(__dirname,'..','test-output','codex-trust');
 function setup(name,mode=''){
  const home=path.join(OUT,name+'-'+process.pid+'-'+Date.now()),codex=path.join(home,'.codex');fs.mkdirSync(codex,{recursive:true});
- const env={...process.env,CODEX_HOME:codex,FAKE_CODEX_MODE:mode,LOCALAPPDATA:path.join(home,'Local'),PATH:''};
+ const env={...process.env,CODEX_HOME:codex,FAKE_CODEX_MODE:mode,LOCALAPPDATA:path.join(home,'Local'),PATH:'',Path:''};
  // Codex "installed", for the support check that connecting runs first.
  const bin=path.join(home,'Local','OpenAI','Codex','bin','x');fs.mkdirSync(bin,{recursive:true});fs.writeFileSync(path.join(bin,'codex.exe'),'last_assistant_message');
  return {home,codex,env,profile:path.join(home,'profile'),hooksFile:path.join(codex,'hooks.json'),toml:path.join(codex,'config.toml')};

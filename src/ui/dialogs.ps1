@@ -1,6 +1,6 @@
-# Confab tray windows: Connect agents, Diagnose, Custom words and Uninstall. Started by the tray (src/pc/resident.cjs)
+# Confab tray windows: Connect agents, Diagnose, Custom words, Voice and Uninstall. Started by the tray (src/pc/resident.cjs)
 # with no console window. All work is done by the app's own scripts, run with Confab's Node.js runtime.
-param([ValidateSet('agents', 'diagnose', 'uninstall', 'vocabulary')][string]$Mode = 'agents', [string]$Node, [string]$Root, [string]$Profile = '')
+param([ValidateSet('agents', 'diagnose', 'uninstall', 'vocabulary', 'voice')][string]$Mode = 'agents', [string]$Node, [string]$Root, [string]$Profile = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -322,6 +322,209 @@ function Show-Vocabulary {
     [void]$form.ShowDialog()
 }
 
+# --- Voice ---------------------------------------------------------------------------------------------------------
+function Show-Voice {
+    $form = New-Form 'Confab - Voice' 660 356
+    $intro = New-Object System.Windows.Forms.Label
+    $intro.Text = 'Click any voice to hear a sample sentence, then click Use on the right to switch to it. Changes apply right away.'
+    $intro.Location = New-Object System.Drawing.Point(16, 12); $intro.Size = New-Object System.Drawing.Size(628, 34)
+    $form.Controls.Add($intro)
+
+    $sampleLabel = New-Object System.Windows.Forms.Label
+    $sampleLabel.Location = New-Object System.Drawing.Point(16, 50); $sampleLabel.Size = New-Object System.Drawing.Size(446, 22)
+    $sampleLabel.ForeColor = [System.Drawing.Color]::DimGray
+    $form.Controls.Add($sampleLabel)
+
+    $speedText = New-Object System.Windows.Forms.Label
+    $speedText.Text = 'Speed:'; $speedText.Font = $bold
+    $speedText.Location = New-Object System.Drawing.Point(474, 50); $speedText.Size = New-Object System.Drawing.Size(54, 22)
+    $form.Controls.Add($speedText)
+
+    $speedBox = New-Object System.Windows.Forms.ComboBox
+    $speedBox.DropDownStyle = 'DropDownList'
+    $speedBox.Location = New-Object System.Drawing.Point(532, 46); $speedBox.Size = New-Object System.Drawing.Size(112, 26)
+    $form.Controls.Add($speedBox)
+
+    $panel = New-Object System.Windows.Forms.FlowLayoutPanel
+    $panel.Location = New-Object System.Drawing.Point(12, 80); $panel.Size = New-Object System.Drawing.Size(636, 214)
+    $panel.FlowDirection = 'TopDown'; $panel.WrapContents = $false; $panel.AutoScroll = $true; $panel.BorderStyle = 'FixedSingle'
+    $form.Controls.Add($panel)
+
+    $status = New-Object System.Windows.Forms.Label
+    $status.Location = New-Object System.Drawing.Point(16, 314); $status.Size = New-Object System.Drawing.Size(506, 24)
+    $status.ForeColor = [System.Drawing.Color]::DimGray
+    $form.Controls.Add($status)
+
+    $close = New-Button 'Close' 538 308; $close.DialogResult = 'Cancel'; $form.Controls.Add($close); $form.CancelButton = $close
+
+    $profileArgs = @(); if ($Profile) { $profileArgs = @('--profile', $Profile) }
+    $script:activeVoice = 'ljspeech'
+    $script:activeSpeed = 1.0
+    $script:previewingVoice = $null
+    $script:rowsById = @{}
+    $script:speedValues = @()
+    $script:loadingSpeed = $true
+
+    $refreshRowStates = {
+        foreach ($id in $script:rowsById.Keys) {
+            $item = $script:rowsById[$id]
+            $isActive = ($id -eq $script:activeVoice)
+            $isPreview = ($id -eq $script:previewingVoice)
+            if ($isActive) {
+                $item.Row.BackColor = [System.Drawing.Color]::FromArgb(236, 248, 238)
+                $item.Badge.Text = 'In use'
+                $item.Badge.ForeColor = [System.Drawing.Color]::ForestGreen
+                $item.Button.Text = 'In use'
+                $item.Button.Enabled = $false
+            } elseif ($isPreview) {
+                $item.Row.BackColor = [System.Drawing.Color]::FromArgb(236, 243, 255)
+                $item.Badge.Text = 'Playing...'
+                $item.Badge.ForeColor = [System.Drawing.Color]::RoyalBlue
+                $item.Button.Text = 'Use'
+                $item.Button.Enabled = $true
+            } else {
+                $item.Row.BackColor = [System.Drawing.SystemColors]::Window
+                $item.Badge.Text = ''
+                $item.Button.Text = 'Use'
+                $item.Button.Enabled = $true
+            }
+        }
+    }
+
+    $playVoice = {
+        param([string]$voiceId, [string]$voiceTitle)
+        $script:previewingVoice = $voiceId
+        & $refreshRowStates
+        $status.ForeColor = [System.Drawing.Color]::DimGray
+        $status.Text = 'Playing ' + $voiceTitle + '...'
+        [System.Windows.Forms.Application]::DoEvents()
+        $raw = Invoke-App (@('scripts\voice.cjs', 'preview', '--voice', $voiceId, '--speed', ([string]$script:activeSpeed), '--json') + $profileArgs)
+        try { $r = $raw | ConvertFrom-Json } catch { $r = [pscustomobject]@{ ok = $false; error = $raw } }
+        if ($r.ok -ne $true) {
+            $status.ForeColor = [System.Drawing.Color]::Firebrick
+            $status.Text = 'Could not preview voice: ' + ($r.error)
+        }
+    }
+
+    $useVoice = {
+        param([string]$voiceId, [string]$voiceTitle)
+        $status.ForeColor = [System.Drawing.Color]::DimGray
+        $status.Text = 'Switching to ' + $voiceTitle + '...'
+        [System.Windows.Forms.Application]::DoEvents()
+        $raw = Invoke-App (@('scripts\voice.cjs', 'set', '--voice', $voiceId, '--speed', ([string]$script:activeSpeed), '--json') + $profileArgs)
+        try { $r = $raw | ConvertFrom-Json } catch { $r = [pscustomobject]@{ ok = $false; error = $raw } }
+        if ($r.ok -ne $true) {
+            $status.ForeColor = [System.Drawing.Color]::Firebrick
+            $status.Text = 'Could not save voice: ' + ($r.error)
+            return
+        }
+        $script:activeVoice = [string]$r.tts.voice
+        $script:previewingVoice = $null
+        & $refreshRowStates
+        $status.ForeColor = [System.Drawing.Color]::ForestGreen
+        $status.Text = 'Using ' + $voiceTitle + '.'
+    }
+
+    $raw = Invoke-App (@('scripts\voice.cjs', 'get', '--json') + $profileArgs)
+    try {
+        $data = $raw | ConvertFrom-Json
+        if ($data.error) { throw $data.error }
+        $script:activeVoice = [string]$data.tts.voice
+        $script:activeSpeed = [double]$data.tts.speed
+        $sampleLabel.Text = 'Sample: "' + $data.sampleText + '"'
+        $script:speedValues = @($data.speeds)
+        $selIdx = 0
+        for ($i = 0; $i -lt $script:speedValues.Count; $i++) {
+            $sv = [double]$script:speedValues[$i]
+            [void]$speedBox.Items.Add(([string]$sv) + 'x')
+            if ([math]::Abs($sv - $script:activeSpeed) -lt 0.001) { $selIdx = $i }
+        }
+        if ($speedBox.Items.Count -gt 0) { $speedBox.SelectedIndex = $selIdx }
+        $script:loadingSpeed = $false
+
+        $panel.SuspendLayout()
+        $lastGroup = ''
+        foreach ($v in $data.voices) {
+            if ($v.group -ne $lastGroup) {
+                $lastGroup = [string]$v.group
+                $hdr = New-Object System.Windows.Forms.Label
+                $hdr.Text = $lastGroup; $hdr.Font = $bold; $hdr.ForeColor = [System.Drawing.Color]::DimGray
+                $hdr.Size = New-Object System.Drawing.Size(598, 22); $hdr.Margin = New-Object System.Windows.Forms.Padding(8, 10, 4, 2)
+                $panel.Controls.Add($hdr)
+            }
+            $row = New-Object System.Windows.Forms.Panel
+            $row.Size = New-Object System.Drawing.Size(602, 38); $row.Margin = New-Object System.Windows.Forms.Padding(6, 2, 4, 2)
+            $row.BorderStyle = 'FixedSingle'; $row.Cursor = [System.Windows.Forms.Cursors]::Hand
+
+            $nameLbl = New-Object System.Windows.Forms.Label
+            $nameLbl.Text = [string]$v.name; $nameLbl.Font = $bold
+            $nameLbl.Location = New-Object System.Drawing.Point(10, 9); $nameLbl.Size = New-Object System.Drawing.Size(150, 20)
+            $nameLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
+
+            $groupLbl = New-Object System.Windows.Forms.Label
+            $groupLbl.Text = [string]$v.group; $groupLbl.ForeColor = [System.Drawing.Color]::DimGray
+            $groupLbl.Location = New-Object System.Drawing.Point(164, 10); $groupLbl.Size = New-Object System.Drawing.Size(130, 18)
+            $groupLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
+
+            $badgeLbl = New-Object System.Windows.Forms.Label
+            $badgeLbl.Text = ''; $badgeLbl.Font = $bold
+            $badgeLbl.Location = New-Object System.Drawing.Point(306, 10); $badgeLbl.Size = New-Object System.Drawing.Size(176, 18)
+            $badgeLbl.Cursor = [System.Windows.Forms.Cursors]::Hand
+
+            $useBtn = New-Button 'Use' 496 4 96
+            $useBtn.Cursor = [System.Windows.Forms.Cursors]::Default
+
+            $meta = @([string]$v.id, ([string]$v.name + ' (' + [string]$v.group + ')'))
+            $row.Tag = $meta; $nameLbl.Tag = $meta; $groupLbl.Tag = $meta; $badgeLbl.Tag = $meta; $useBtn.Tag = $meta
+
+            $clickPreview = {
+                $vid, $vtitle = $this.Tag
+                & $playVoice $vid $vtitle
+            }
+            $row.Add_Click($clickPreview)
+            $nameLbl.Add_Click($clickPreview)
+            $groupLbl.Add_Click($clickPreview)
+            $badgeLbl.Add_Click($clickPreview)
+            $useBtn.Add_Click({
+                $vid, $vtitle = $this.Tag
+                & $useVoice $vid $vtitle
+            })
+
+            $row.Controls.AddRange(@($nameLbl, $groupLbl, $badgeLbl, $useBtn))
+            $panel.Controls.Add($row)
+            $script:rowsById[[string]$v.id] = @{ Row = $row; Badge = $badgeLbl; Button = $useBtn }
+        }
+        $panel.ResumeLayout()
+        & $refreshRowStates
+    } catch {
+        $status.ForeColor = [System.Drawing.Color]::Firebrick
+        $status.Text = 'Could not load voices: ' + $_.Exception.Message
+    }
+
+    $speedBox.Add_SelectedIndexChanged({
+        if ($script:loadingSpeed -or $speedBox.SelectedIndex -lt 0) { return }
+        $script:activeSpeed = [double]$script:speedValues[$speedBox.SelectedIndex]
+        $raw = Invoke-App (@('scripts\voice.cjs', 'set', '--speed', ([string]$script:activeSpeed), '--json') + $profileArgs)
+        try { $r = $raw | ConvertFrom-Json } catch { $r = [pscustomobject]@{ ok = $false; error = $raw } }
+        if ($r.ok -eq $true) {
+            $status.ForeColor = [System.Drawing.Color]::DimGray
+            $status.Text = 'Speed set to ' + ([string]$script:activeSpeed) + 'x.'
+            $targetId = if ($script:previewingVoice) { $script:previewingVoice } else { $script:activeVoice }
+            $targetMeta = $script:rowsById[$targetId].Row.Tag
+            if ($targetMeta) { & $playVoice $targetMeta[0] $targetMeta[1] }
+        } else {
+            $status.ForeColor = [System.Drawing.Color]::Firebrick
+            $status.Text = 'Could not save speed: ' + ($r.error)
+        }
+    })
+
+    $form.Add_FormClosed({
+        try { [void](Invoke-App (@('scripts\voice.cjs', 'preview', '--stop', '--json') + $profileArgs)) } catch { }
+    })
+
+    [void]$form.ShowDialog()
+}
+
 # --- Uninstall -----------------------------------------------------------------------------------------------------
 # The uninstaller asks, shows its progress and the summary itself, so the tray, Settings > Apps and uninstall.cmd all
 # open the same windows. It must run as its own process: it stops the service, which ends this one. The copy that setup
@@ -333,7 +536,7 @@ function Show-Uninstall {
 }
 
 try {
-    switch ($Mode) { 'agents' { Show-Agents } 'diagnose' { Show-Diagnose } 'uninstall' { Show-Uninstall } 'vocabulary' { Show-Vocabulary } }
+    switch ($Mode) { 'agents' { Show-Agents } 'diagnose' { Show-Diagnose } 'uninstall' { Show-Uninstall } 'vocabulary' { Show-Vocabulary } 'voice' { Show-Voice } }
 } catch {
     [void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Confab', 'OK', 'Error')
 }

@@ -41,7 +41,7 @@ class ThreadedAudio extends EventEmitter{
 const threads=require('node:worker_threads');
 if(!threads.isMainThread&&threads.workerData?.audioThread){
  // WASAPI first (see wasapi-audio.cjs for the timings); WinMM if WASAPI cannot start on the development PC.
- let audio;try{audio=new (require('./wasapi-audio.cjs').WasapiAudio)();if(threads.workerData.role==='playback')audio.warm();}catch{audio=new (require('./windows-audio.cjs').WindowsAudio)();}
+ let audio;try{audio=new (require('./wasapi-audio.cjs').WasapiAudio)();if(threads.workerData.role==='playback'){audio.warm(24000);audio.warm(22050);}}catch{audio=new (require('./windows-audio.cjs').WindowsAudio)();}
  const port=threads.parentPort,streams=new Map();
  audio.on('error',e=>port.postMessage({type:'error',message:e.message}));
  const ops={

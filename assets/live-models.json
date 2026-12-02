@@ -1,5 +1,5 @@
 {
- "generated": "2026-10-11",
+ "generated": "2026-12-03",
  "note": "Live speech pieces used by the PC service. Folders are git-ignored; this file records where each came from and the exact bytes in use. Setup (src/setup/models.cjs) downloads each piece from \"download\" and accepts a file only if its size and SHA-256 match the list below. A \"download\" source must name a commit (a Hugging Face revision, a GitHub commit) or a file in this repository, never a release archive, branch or live web page: those can be replaced, and the pinned SHA-256 then fails every new install. \"source\" records where a piece was first published and is not downloaded. \"watch\" is where newer versions appear: scripts/check-model-updates.cjs reports what was published there after \"since\"; move \"since\" forward once those are reviewed. Folders listed under \"retired\" belonged to earlier versions; setup and uninstall delete them.",
  "pieces": [
   {
@@ -113,99 +113,39 @@
    ]
   },
   {
-   "name": "Kokoro v1.0 multi-language, fp32 (sherpa-onnx export)",
-   "use": "speech synthesis, src/speech.cjs createTTS",
-   "path": "assets/models/kokoro-multi-lang-v1_0",
-   "version": "kokoro v1.0 multi-lang, sherpa-onnx export (release tag tts-models)",
-   "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2",
-   "license": "Apache-2.0 (see LICENSE in the folder)",
-   "totalBytes": 400786089,
+   "name": "Piper en_US-ljspeech-high (sherpa-onnx export)",
+   "use": "default US English speech synthesis, src/speech.cjs createTTS",
+   "path": "assets/models/vits-piper-en_US-ljspeech-high",
+   "version": "piper en_US-ljspeech-high, sherpa-onnx export (release tag tts-models)",
+   "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ljspeech-high.tar.bz2",
+   "upstreamModel": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/high",
+   "license": "Public Domain (LJSpeech dataset, see MODEL_CARD in the folder); espeak-ng-data is GPL-3.0",
+   "totalBytes": 132197215,
    "download": {
-    "base": "https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/7e9b67b79bfdcbd2b4bc144370345fcceac3cb0c/"
+    "base": "https://huggingface.co/csukuangfj/vits-piper-en_US-ljspeech-high/resolve/6356d891ee71f4bed94a2b44ec29c010c39c0733/"
    },
    "watch": {
-    "since": "2026-10-07",
+    "since": "2026-12-03",
     "huggingface": [
      {
       "author": "csukuangfj",
-      "search": "kokoro"
+      "search": "vits-piper-en_US-ljspeech-high"
      }
     ]
    },
    "upstreamCheck": [
-    "2026-10-07: all 377 files match revision 7e9b67b (2025-04-20) of csukuangfj/kokoro-multi-lang-v1_0, the sherpa-onnx maintainer's Hugging Face copy, which setup downloads from",
-    "The GitHub release archive at \"source\" was replaced upstream on 2026-09-08 (54 voices, new model metadata): README.md, lexicon-zh.txt, model.onnx and voices.bin now differ from the files in use, so setup does not use it"
+    "2026-12-03: all 359 files match revision 6356d89 (2024-12-24) of csukuangfj/vits-piper-en_US-ljspeech-high, the sherpa-onnx maintainer's Hugging Face copy, which setup downloads from"
    ],
    "files": [
     {
-     "path": "LICENSE",
-     "size": 11358,
-     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+     "path": "en_US-ljspeech-high.onnx",
+     "size": 114199139,
+     "sha256": "fea8faae21240174e972568a004f1d7afb01a93dbc7b3a58c36ecdc1bae82e33"
     },
     {
-     "path": "README.md",
-     "size": 50,
-     "sha256": "eb4e6cd1c8a189b314703b3b04752fa8842e3222c798142217ffb6b40dc82a95"
-    },
-    {
-     "path": "date-zh.fst",
-     "size": 59154,
-     "sha256": "eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718"
-    },
-    {
-     "path": "dict/README.md",
-     "size": 683,
-     "sha256": "8bcc7c2ed7dff082d9a99c09de0bfd72249bf3b5c4298a3af328da40cbd8cfd1"
-    },
-    {
-     "path": "dict/generate_user_dict.py",
-     "size": 545,
-     "sha256": "24541017b4b60d8e1ad94a5165f7097d2fd107d4ceecbf13583dd37682fdd2a7"
-    },
-    {
-     "path": "dict/hmm_model.utf8",
-     "size": 519739,
-     "sha256": "f17790586ac86dd048c8adffed052c4bd2b28ed0682972c1275e59040c0589a7"
-    },
-    {
-     "path": "dict/idf.utf8",
-     "size": 5998717,
-     "sha256": "dbd1e03d72b2263cc8d84a4304ed77677eed9e7deaf43a1a5133bbba9733b535"
-    },
-    {
-     "path": "dict/jieba.dict.utf8",
-     "size": 5071204,
-     "sha256": "3043b77068e09c9904f27cad82f12b6ebe9dbdb5aeff3b25e45ab7f9c1122b55"
-    },
-    {
-     "path": "dict/pos_dict/char_state_tab.utf8",
-     "size": 327139,
-     "sha256": "28b7be1dd7369766a51445af4d42e9a2ba4bf374c13be5bc1ca7721e27271dbb"
-    },
-    {
-     "path": "dict/pos_dict/prob_emit.utf8",
-     "size": 1687686,
-     "sha256": "c33c4cb7edf3b3a5947df7209b6e9f267eae1f21335d9e2bd2521ea07105457a"
-    },
-    {
-     "path": "dict/pos_dict/prob_start.utf8",
-     "size": 4347,
-     "sha256": "13623ea0e9300bdb597cb2da28770b7b385d6c0098d66e516083fb01b6bd5d96"
-    },
-    {
-     "path": "dict/pos_dict/prob_trans.utf8",
-     "size": 124159,
-     "sha256": "f22363e2307408293d180c6f9f6b5cb75879d52f722f7764fa2d3d0ae2400236"
-    },
-    {
-     "path": "dict/stop_words.utf8",
-     "size": 8974,
-     "sha256": "b788b8a939d2e2fe079abd579ea98f12f9fb84370bfd0dddd81bb9381f7ab42c"
-    },
-    {
-     "path": "dict/user.dict.utf8",
-     "size": 829194,
-     "sha256": "5faabcd0c52adf512de77fd7eee3d556da8c98b50f493b47c66a981b3a24959c"
+     "path": "en_US-ljspeech-high.onnx.json",
+     "size": 4970,
+     "sha256": "7e1f4634af596d83cca997fb7a931ba80b70f8a316a2655ee69c55365e0ace14"
     },
     {
      "path": "espeak-ng-data/af_dict",
@@ -1108,14 +1048,14 @@
      "sha256": "9f52d00a279aaeaa45a786b4fd3a98b34e95fedbf823f8cdb9fecc1339751d3a"
     },
     {
-     "path": "espeak-ng-data/lang/zle/ru-LV",
-     "size": 280,
-     "sha256": "980e379667ccb94abe33b9c9c660c08800e3f31e36fe4a939551398ab98457ae"
-    },
-    {
      "path": "espeak-ng-data/lang/zle/ru-cl",
      "size": 91,
      "sha256": "200ea345b505ec9e7b8838490aeaf1822af41033429aeae4ea68159047f59f90"
+    },
+    {
+     "path": "espeak-ng-data/lang/zle/ru-LV",
+     "size": 280,
+     "sha256": "980e379667ccb94abe33b9c9c660c08800e3f31e36fe4a939551398ab98457ae"
     },
     {
      "path": "espeak-ng-data/lang/zle/uk",
@@ -1458,6 +1398,11 @@
      "sha256": "bbf7cab4ba733b2f5d9d3b61eb1194ef745232fa3adebb4bc92456e948cb3722"
     },
     {
+     "path": "espeak-ng-data/voices/!v/adam",
+     "size": 75,
+     "sha256": "b21efbf56fd7d58470e7ce4759c6ef9f23949706b269f2d777832204658ee0dd"
+    },
+    {
      "path": "espeak-ng-data/voices/!v/Alex",
      "size": 128,
      "sha256": "1cf9874567f4fa8109329f084e9ad9ed788fb2362298921d0a04a57b24f1141f"
@@ -1478,131 +1423,6 @@
      "sha256": "0e13ba1a940cd9df7e65358c36445c9740f3d75f1360c7f7c71ab9f74b45edca"
     },
     {
-     "path": "espeak-ng-data/voices/!v/Annie",
-     "size": 315,
-     "sha256": "40f0f829c5c6e7abf4a02a21f128a572756d6f6693014c26d09a5c29ede5ec33"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/AnxiousAndy",
-     "size": 361,
-     "sha256": "7dfe126f517b76cc78269618dbee2c30d324bea9460b400938756ec93995eaf8"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Demonic",
-     "size": 3858,
-     "sha256": "241b0e78362bd3208bb586b65bdf52330e1e8322f8f226c4790c4abeb47cfb09"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Denis",
-     "size": 305,
-     "sha256": "a09fe9f7a4e478d2ba1e139c2995633e2b99de9abdaaa82307954599b0e3d6fd"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Diogo",
-     "size": 379,
-     "sha256": "a4a17c453d13242b48783c247816bff8d2cf7bc8931c3f8237887d88a2881b18"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Gene",
-     "size": 281,
-     "sha256": "06258dae680cde2122a4939dbd4f23ed4ea145b7475068bf7dd4d466090afd2a"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Gene2",
-     "size": 283,
-     "sha256": "bcdb3039296eea37398e4423dc9bb6849cda9c5c812b83702ebc49682c649f57"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Henrique",
-     "size": 381,
-     "sha256": "5c6bf1cf5b6bc7c7d48f2a8368ae348c6ff64232c047f40f9d9a6e6824b4ce6a"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Hugo",
-     "size": 378,
-     "sha256": "906acbef890dc4da67cb54b5b0ddc2cab7ee308a95d350c899f0b0cb6a83dd5f"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Jacky",
-     "size": 267,
-     "sha256": "41884ed9b66160aeb5a0dc418370a59fe39ead0013d93e023e6d607ef01c1a6e"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Lee",
-     "size": 338,
-     "sha256": "a1584887cddb40c10e04992fb770025b52e66b70504656094f80975f1d6bbf6b"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Marco",
-     "size": 467,
-     "sha256": "04025677360c0270f094bbb6716b83c8284902f6da9b496bedbbf590963835fb"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Mario",
-     "size": 270,
-     "sha256": "a94ac65d132030df496e8aa364d5cde5f2eafa4b6b3ae361a2901d512c6029d8"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Michael",
-     "size": 270,
-     "sha256": "4409be23ef5fedf4c8bffbfaa8a802a342824d7e97f1d92938336a25f92f0ebe"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Mike",
-     "size": 112,
-     "sha256": "8999b264606c0af23d346a877e10ca05aa757f7ea433e6cfcb3bef50a56ba2cf"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Mr serious",
-     "size": 3193,
-     "sha256": "794abd78deb07ce9b03419d20f7744df4c0151d5abff7981217e9d0926a2f240"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Nguyen",
-     "size": 280,
-     "sha256": "4f3d557d9c045080f56022a96e5b3659c4d1caa5fa1d702e12d3ef6bec2e3a45"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Reed",
-     "size": 202,
-     "sha256": "727dbc3f6bff0be4dd7d0438f66d3bb82cff68ed148cf52cb58e73314aaec1e4"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/RicishayMax",
-     "size": 233,
-     "sha256": "7ddc7a57711ccd7a736540f14271adadf1e2e0422941ecaa7cc43ab87f8e2017"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/RicishayMax2",
-     "size": 435,
-     "sha256": "3de5e414d4b2ef082a7b974bb7ede94937e93b5b873d2b2f7928b19d30745180"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/RicishayMax3",
-     "size": 435,
-     "sha256": "36d20550b68a8c229d34d956657b7d642929962f7e5d4fddd6396af9e5378b56"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Storm",
-     "size": 420,
-     "sha256": "e817c7d1ce10de527ebc19c0835f580cb584c3ae7d36d30a4f414482602e7b89"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/Tweaky",
-     "size": 3189,
-     "sha256": "c34d1c1d8b7922ceb886b95ad6ab534ca048f9c47e19698ec2aae5cf0c32cdbc"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/UniRobot",
-     "size": 417,
-     "sha256": "23dba52c2d1cb332db6225304818d85488f110a668ddcdbfd7f0438afe37794b"
-    },
-    {
-     "path": "espeak-ng-data/voices/!v/adam",
-     "size": 75,
-     "sha256": "b21efbf56fd7d58470e7ce4759c6ef9f23949706b269f2d777832204658ee0dd"
-    },
-    {
      "path": "espeak-ng-data/voices/!v/anika",
      "size": 493,
      "sha256": "228771ce84cad16a089e0b23efe2e69edf25f1ab7c0cb3a50d366ac70e82fbbd"
@@ -1613,6 +1433,11 @@
      "sha256": "3ba724be6aab2fc1a084b25cdb16f469250eb9de4c6c0924a18788d0246fc32f"
     },
     {
+     "path": "espeak-ng-data/voices/!v/Annie",
+     "size": 315,
+     "sha256": "40f0f829c5c6e7abf4a02a21f128a572756d6f6693014c26d09a5c29ede5ec33"
+    },
+    {
      "path": "espeak-ng-data/voices/!v/announcer",
      "size": 300,
      "sha256": "4af6a6748c720cbbaac1e3dcac17bb3bc7a4c553499ec7ee69e054db51a50de3"
@@ -1621,6 +1446,11 @@
      "path": "espeak-ng-data/voices/!v/antonio",
      "size": 381,
      "sha256": "c90477080cd9aa9c384770c0ec18901d01e9851f1bc7d15526a2565a3b0c4da5"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/AnxiousAndy",
+     "size": 361,
+     "sha256": "7dfe126f517b76cc78269618dbee2c30d324bea9460b400938756ec93995eaf8"
     },
     {
      "path": "espeak-ng-data/voices/!v/aunty",
@@ -1656,6 +1486,21 @@
      "path": "espeak-ng-data/voices/!v/david",
      "size": 112,
      "sha256": "50b5cb5f61a50f5ff5299dd22e5d645446746dbc36909595f6ae47bac0bda9c3"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Demonic",
+     "size": 3858,
+     "sha256": "241b0e78362bd3208bb586b65bdf52330e1e8322f8f226c4790c4abeb47cfb09"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Denis",
+     "size": 305,
+     "sha256": "a09fe9f7a4e478d2ba1e139c2995633e2b99de9abdaaa82307954599b0e3d6fd"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Diogo",
+     "size": 379,
+     "sha256": "a4a17c453d13242b48783c247816bff8d2cf7bc8931c3f8237887d88a2881b18"
     },
     {
      "path": "espeak-ng-data/voices/!v/ed",
@@ -1703,6 +1548,16 @@
      "sha256": "fa2f9c2918f351499037f6bffb25294d9b781b2785d9772a8ae3293c0c0037fe"
     },
     {
+     "path": "espeak-ng-data/voices/!v/Gene",
+     "size": 281,
+     "sha256": "06258dae680cde2122a4939dbd4f23ed4ea145b7475068bf7dd4d466090afd2a"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Gene2",
+     "size": 283,
+     "sha256": "bcdb3039296eea37398e4423dc9bb6849cda9c5c812b83702ebc49682c649f57"
+    },
+    {
      "path": "espeak-ng-data/voices/!v/grandma",
      "size": 263,
      "sha256": "e033d57ba9b098971fdb995c13830f9c709206add081c586daaec323ff69a392"
@@ -1716,6 +1571,16 @@
      "path": "espeak-ng-data/voices/!v/gustave",
      "size": 253,
      "sha256": "5fa89cf8625cd460b9309748eca019ab5b325a04dccbd29f1a9b2a00caa2e848"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Henrique",
+     "size": 381,
+     "sha256": "5c6bf1cf5b6bc7c7d48f2a8368ae348c6ff64232c047f40f9d9a6e6824b4ce6a"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Hugo",
+     "size": 378,
+     "sha256": "906acbef890dc4da67cb54b5b0ddc2cab7ee308a95d350c899f0b0cb6a83dd5f"
     },
     {
      "path": "espeak-ng-data/voices/!v/ian",
@@ -1741,6 +1606,11 @@
      "path": "espeak-ng-data/voices/!v/iven4",
      "size": 261,
      "sha256": "11b3d46c01d4307eedcb60bd8dbcc73a40f3eb86c289176d6fd5bb418223b92f"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Jacky",
+     "size": 267,
+     "sha256": "41884ed9b66160aeb5a0dc418370a59fe39ead0013d93e023e6d607ef01c1a6e"
     },
     {
      "path": "espeak-ng-data/voices/!v/john",
@@ -1781,6 +1651,11 @@
      "path": "espeak-ng-data/voices/!v/klatt6",
      "size": 39,
      "sha256": "7d3930cd97ef7a0732f2e19f53f84e480f2d441d263390647b92bb0b4c645d05"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Lee",
+     "size": 338,
+     "sha256": "a1584887cddb40c10e04992fb770025b52e66b70504656094f80975f1d6bbf6b"
     },
     {
      "path": "espeak-ng-data/voices/!v/linda",
@@ -1833,9 +1708,24 @@
      "sha256": "3238a933a17c40c61cdd385c0e742bf54c42c008f4110d4b0353a6ae72a5d1a0"
     },
     {
+     "path": "espeak-ng-data/voices/!v/Marco",
+     "size": 467,
+     "sha256": "04025677360c0270f094bbb6716b83c8284902f6da9b496bedbbf590963835fb"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Mario",
+     "size": 270,
+     "sha256": "a94ac65d132030df496e8aa364d5cde5f2eafa4b6b3ae361a2901d512c6029d8"
+    },
+    {
      "path": "espeak-ng-data/voices/!v/max",
      "size": 225,
      "sha256": "c88f70a60a19e76a6774dfbd7664be639b9aa8aa587c680834c305ffa434aaaf"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Michael",
+     "size": 270,
+     "sha256": "4409be23ef5fedf4c8bffbfaa8a802a342824d7e97f1d92938336a25f92f0ebe"
     },
     {
      "path": "espeak-ng-data/voices/!v/michel",
@@ -1848,9 +1738,24 @@
      "sha256": "9c8c2bbe9fba6d1f06eb63ee67d98d7ebb8846b2bf13847a9b359c90ba9fa8fe"
     },
     {
+     "path": "espeak-ng-data/voices/!v/Mike",
+     "size": 112,
+     "sha256": "8999b264606c0af23d346a877e10ca05aa757f7ea433e6cfcb3bef50a56ba2cf"
+    },
+    {
      "path": "espeak-ng-data/voices/!v/mike2",
      "size": 188,
      "sha256": "274ebc5df252b3258e8996f1276137b2cf9d6e5006e1145a5172997284f1dba0"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Mr serious",
+     "size": 3193,
+     "sha256": "794abd78deb07ce9b03419d20f7744df4c0151d5abff7981217e9d0926a2f240"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Nguyen",
+     "size": 280,
+     "sha256": "4f3d557d9c045080f56022a96e5b3659c4d1caa5fa1d702e12d3ef6bec2e3a45"
     },
     {
      "path": "espeak-ng-data/voices/!v/norbert",
@@ -1876,6 +1781,26 @@
      "path": "espeak-ng-data/voices/!v/quincy",
      "size": 354,
      "sha256": "e9945bee7b4f3240221866f497bf2511a886ed7702d8389688a03c2ea120caf0"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Reed",
+     "size": 202,
+     "sha256": "727dbc3f6bff0be4dd7d0438f66d3bb82cff68ed148cf52cb58e73314aaec1e4"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/RicishayMax",
+     "size": 233,
+     "sha256": "7ddc7a57711ccd7a736540f14271adadf1e2e0422941ecaa7cc43ab87f8e2017"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/RicishayMax2",
+     "size": 435,
+     "sha256": "3de5e414d4b2ef082a7b974bb7ede94937e93b5b873d2b2f7928b19d30745180"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/RicishayMax3",
+     "size": 435,
+     "sha256": "36d20550b68a8c229d34d956657b7d642929962f7e5d4fddd6396af9e5378b56"
     },
     {
      "path": "espeak-ng-data/voices/!v/rob",
@@ -1953,9 +1878,24 @@
      "sha256": "a7d796211b6969ba92213f89de54b053890306af774424ee38fb02ace45e852d"
     },
     {
+     "path": "espeak-ng-data/voices/!v/Storm",
+     "size": 420,
+     "sha256": "e817c7d1ce10de527ebc19c0835f580cb584c3ae7d36d30a4f414482602e7b89"
+    },
+    {
      "path": "espeak-ng-data/voices/!v/travis",
      "size": 383,
      "sha256": "7d5a34be05778ee850d97b0491a62db7683c058d660ff2afc71c08c87360f30d"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/Tweaky",
+     "size": 3189,
+     "sha256": "c34d1c1d8b7922ceb886b95ad6ab534ca048f9c47e19698ec2aae5cf0c32cdbc"
+    },
+    {
+     "path": "espeak-ng-data/voices/!v/UniRobot",
+     "size": 417,
+     "sha256": "23dba52c2d1cb332db6225304818d85488f110a668ddcdbfd7f0438afe37794b"
     },
     {
      "path": "espeak-ng-data/voices/!v/victor",
@@ -1983,44 +1923,61 @@
      "sha256": "1d26afa203034698772107abfff1b53acbee30434700a4d2b75dee98951588f8"
     },
     {
-     "path": "lexicon-gb-en.txt",
-     "size": 6366635,
-     "sha256": "c4cbb37316f62210dff52718a7afcaae24f50c032cc75ab47ae67b831d1049e7"
-    },
-    {
-     "path": "lexicon-us-en.txt",
-     "size": 5956885,
-     "sha256": "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14"
-    },
-    {
-     "path": "lexicon-zh.txt",
-     "size": 2364621,
-     "sha256": "509a1f55bf9c62e3f7e598e7544b114eadef1e00266f2badff4f281153f9f327"
-    },
-    {
-     "path": "model.onnx",
-     "size": 325630829,
-     "sha256": "c436dc6a842b62aba06af67e40bafcfb9c60ac3af895358f1974ad9a7f7c026b"
-    },
-    {
-     "path": "number-zh.fst",
-     "size": 64482,
-     "sha256": "743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd"
-    },
-    {
-     "path": "phone-zh.fst",
-     "size": 88630,
-     "sha256": "1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7"
+     "path": "MODEL_CARD",
+     "size": 515,
+     "sha256": "fbdb9c09bd33e73f6876ba48fc2eeea120b9984d07763bfa21b3c8192fd4ba86"
     },
     {
      "path": "tokens.txt",
-     "size": 687,
-     "sha256": "6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425"
+     "size": 940,
+     "sha256": "ef3a7e4a8d1af0c9d4dc45aaae1a6242ebe24a7ed6f3d025a49eb29682784c6d"
+    }
+   ]
+  },
+  {
+   "name": "Piper en_GB-cori-high (sherpa-onnx export)",
+   "use": "optional UK English speech synthesis, src/speech.cjs createTTS (shares espeak-ng-data from vits-piper-en_US-ljspeech-high)",
+   "path": "assets/models/vits-piper-en_GB-cori-high",
+   "version": "piper en_GB-cori-high, sherpa-onnx export (release tag tts-models)",
+   "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-cori-high.tar.bz2",
+   "upstreamModel": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/cori/high",
+   "license": "Public Domain (LibriVox dataset, see MODEL_CARD in the folder)",
+   "totalBytes": 114225851,
+   "download": {
+    "base": "https://huggingface.co/csukuangfj/vits-piper-en_GB-cori-high/resolve/37f6efb503f5dc22de01bad04c9a118a99111096/"
+   },
+   "watch": {
+    "since": "2026-12-03",
+    "huggingface": [
+     {
+      "author": "csukuangfj",
+      "search": "vits-piper-en_GB-cori-high"
+     }
+    ]
+   },
+   "upstreamCheck": [
+    "2026-12-03: all 4 model files match revision 37f6efb (2024-12-24) of csukuangfj/vits-piper-en_GB-cori-high, the sherpa-onnx maintainer's Hugging Face copy; espeak-ng-data is byte-for-byte identical to vits-piper-en_US-ljspeech-high and shared at runtime"
+   ],
+   "files": [
+    {
+     "path": "en_GB-cori-high.onnx",
+     "size": 114219480,
+     "sha256": "006bb4db48e066f7f1be91d218db3b76617a707196271694ca6455d7bbd13842"
     },
     {
-     "path": "voices.bin",
-     "size": 27678720,
-     "sha256": "8a77c0d397026208d22211f37670b5b3b11e03f190756b25a1d24041fced82a9"
+     "path": "en_GB-cori-high.onnx.json",
+     "size": 4963,
+     "sha256": "9e7fb5b5671612c22f3c81cbe46c1ae87b031a4632bcb509e499dad6f1e2adec"
+    },
+    {
+     "path": "MODEL_CARD",
+     "size": 468,
+     "sha256": "136e7bd168b6c35b4a5df01a0253297e5773b5775ceae0af5160f264aa58208f"
+    },
+    {
+     "path": "tokens.txt",
+     "size": 940,
+     "sha256": "ef3a7e4a8d1af0c9d4dc45aaae1a6242ebe24a7ed6f3d025a49eb29682784c6d"
     }
    ]
   }
@@ -2033,6 +1990,10 @@
   {
    "path": "assets/models/moonshine-medium-streaming-en",
    "note": "used by an earlier version for speech segmenting; deleted on setup and uninstall"
+  },
+  {
+   "path": "assets/models/kokoro-multi-lang-v1_0",
+   "note": "used by an earlier version for speech synthesis; deleted on setup and uninstall"
   }
  ]
 }

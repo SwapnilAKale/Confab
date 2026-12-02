@@ -3,6 +3,7 @@ const {fork} = require('node:child_process');
 const {NodeNormalizer} = require('../pc/spoken-normalizer.cjs');
 const {AudioCache, speechChunks} = require('../playback.cjs');
 const asrVocabulary = require('../asr-vocabulary.cjs');
+const ttsSettings = require('../tts-settings.cjs');
 function wave(samples, rate) {
   const data = Buffer.alloc(44 + samples.length * 2);
   data.write('RIFF'); data.writeUInt32LE(data.length - 8, 4); data.write('WAVEfmt ', 8);
@@ -12,18 +13,32 @@ function wave(samples, rate) {
   for (let i = 0; i < samples.length; i++) data.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(samples[i] * 32767))), 44 + i * 2);
   return data;
 }
+function concatFloat32(chunks) {
+  if (chunks.length === 1) return chunks[0];
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const c of chunks) { out.set(c, offset); offset += c.length; }
+  return out;
+}
 class NativeSpeechEngine {
-  // ttsThreads: optional Kokoro thread count (the worker default is 3).
+  // ttsThreads: optional Piper thread count (the worker default is 4).
+  // tts: voice/speed/silenceScale settings (src/tts-settings.cjs).
   // optionalNormalizer: a normaliser that fails must not stop dictation. Replies are then spoken without
   // its expansion and normalizerError says why.
   // vad: speech detector settings (src/vad-settings.cjs), passed to the detector process.
   // vocabulary: ASR hotword & replacement settings (src/asr-vocabulary.cjs), passed to the ASR worker.
-  constructor({modelRoot = path.resolve(__dirname, '../../assets/models'), normalizer = new NodeNormalizer(), synthesizer, ttsThreads, optionalNormalizer = true, vad, vocabulary} = {}) {
+  constructor({modelRoot = path.resolve(__dirname, '../../assets/models'), normalizer = new NodeNormalizer(), synthesizer, ttsThreads, tts, optionalNormalizer = true, vad, vocabulary} = {}) {
     const resolvedVocabulary = asrVocabulary.resolve(vocabulary);
-    Object.assign(this, {modelRoot, normalizer, synthesizer, ttsThreads, optionalNormalizer, vad, vocabulary: resolvedVocabulary}); this.normalizerError = null;
+    const resolvedTts = ttsSettings.resolve(tts);
+    Object.assign(this, {modelRoot, normalizer, synthesizer, ttsThreads, tts: resolvedTts, optionalNormalizer, vad, vocabulary: resolvedVocabulary});
+    this.normalizerError = null;
+    this.normalizerPromise = null;
+    this.supportsPartialWarmup = true;
     // Whether each speech process escaped Windows power throttling (src/power.cjs), from its 'ready': tts, asr (the
     // recognition router), decode and vad (the latest speech detector). Missing until that process has started.
-    this.power = {}; this.workers = {}; this.epoch = 0; this.pendingSamples = 0;
+    this.power = {}; this.workers = {}; this.epoch = 0; this.pendingSamples = 0; this.nextJobId = 0;
     this.audioCache = new AudioCache(16 * 1024 * 1024); this.normalized = new Map();
     const hotwordTerms = asrVocabulary.effectiveTerms(resolvedVocabulary);
     this.capabilities = {
@@ -38,7 +53,7 @@ class NativeSpeechEngine {
   worker(mode) {
     if (this.workers[mode]) return this.workers[mode].ready;
     const child = fork(path.resolve(__dirname, '../speech-worker.cjs'), [mode, this.modelRoot], {serialization:'advanced', windowsHide:true,
-      env:{...process.env, CONFAB_ASR:'tdt-v2', VOICE_MANUAL_ROUTING:'1', CONFAB_COMPARE:'0', VOICE_LIVE_PREVIEWS:'0', VOICE_ADAPTIVE_PREVIEWS:'0', VOICE_CONTEXT_OVERLAP:'1', VOICE_SHORT_PHRASE_PADDING:'1', ...require('../vad-settings.cjs').toEnv(this.vad), ...asrVocabulary.toEnv(this.vocabulary), ...(this.ttsThreads ? {CONFAB_TTS_THREADS:String(this.ttsThreads)} : {})}, stdio:['ignore','ignore','pipe','ipc']});
+      env:{...process.env, CONFAB_ASR:'tdt-v2', VOICE_MANUAL_ROUTING:'1', CONFAB_COMPARE:'0', VOICE_LIVE_PREVIEWS:'0', VOICE_ADAPTIVE_PREVIEWS:'0', VOICE_CONTEXT_OVERLAP:'1', VOICE_SHORT_PHRASE_PADDING:'1', ...require('../vad-settings.cjs').toEnv(this.vad), ...asrVocabulary.toEnv(this.vocabulary), ...ttsSettings.toEnv(this.tts), ...(this.ttsThreads ? {CONFAB_TTS_THREADS:String(this.ttsThreads)} : {})}, stdio:['ignore','ignore','pipe','ipc']});
     const item = this.workers[mode] = {child};
     child.stderr.on('data', () => {});
     item.ready = new Promise((resolve, reject) => {
@@ -61,11 +76,16 @@ class NativeSpeechEngine {
             this.capture?.emit(event);
             if (event.type === 'capture-done') this.capture = null;
           }
-        } else if (this.ttsJob && event.type === 'audio.chunk') {
-          this.ttsJob.onChunk?.(event);
-        } else if (this.ttsJob && ['audio','error'].includes(event.type)) {
-          const job = this.ttsJob; this.ttsJob = null;
-          event.type === 'error'?job.reject(Error(event.message)):job.resolve(event);
+        } else if (this.ttsJob && (event.jobId === undefined || event.jobId === this.ttsJob.jobId)) {
+          if (event.type === 'audio.chunk') {
+            this.ttsJob.onChunk?.(event);
+          } else if (event.type === 'cancelled') {
+            const job = this.ttsJob; this.ttsJob = null;
+            job.resolve({cancelled: true});
+          } else if (['audio', 'error'].includes(event.type)) {
+            const job = this.ttsJob; this.ttsJob = null;
+            event.type === 'error' ? job.reject(Error(event.message)) : job.resolve(event);
+          }
         }
       });
     });
@@ -81,10 +101,27 @@ class NativeSpeechEngine {
     child.send({type:'reset', epoch:this.epoch, recording:false});
     child.send({type:'capture-open', epoch:this.epoch, captureId:id, route:'agent', ...(voice ? {voice:true} : {})});
   }
-  async warmup() {
-    const normalizer = Promise.resolve(this.normalizer.load?.()).then(() => { this.normalizerError = null; }, error => { this.normalizerError = error.message; if (!this.optionalNormalizer) throw error; });
-    // An optional normaliser loads in the background: dictation never waits for it.
-    await Promise.all([this.worker('asr-manual'), this.optionalNormalizer ? null : normalizer, this.synthesizer?.warmup?.() || (!this.synthesizer && this.worker('tts'))]);
+  loadNormalizer() {
+    if (!this.normalizerPromise) {
+      this.normalizerPromise = Promise.resolve(this.normalizer.load?.()).then(
+        () => { this.normalizerError = null; },
+        error => { this.normalizerError = error.message; if (!this.optionalNormalizer) throw error; }
+      );
+    }
+    return this.normalizerPromise;
+  }
+  // target: 'all' (default), 'asr' (dictation only), or 'tts' (read-aloud only).
+  async warmup(target = 'all') {
+    const wantAsr = target === 'all' || target === 'asr';
+    const wantTts = target === 'all' || target === 'tts';
+    const tasks = [];
+    if (wantAsr) tasks.push(this.worker('asr-manual'));
+    if (wantTts) {
+      const normalizer = this.loadNormalizer();
+      if (!this.optionalNormalizer) tasks.push(normalizer);
+      tasks.push(this.synthesizer?.warmup?.() || (!this.synthesizer && this.worker('tts')));
+    }
+    await Promise.all(tasks);
   }
   audio(id, pcm) {
     if (this.capture?.id !== id) throw Error('Capture is no longer open.');
@@ -101,8 +138,21 @@ class NativeSpeechEngine {
     const child = this.workers['asr-manual']?.child;
     if (child?.connected) child.send({type:'reset', epoch:this.epoch, recording:false});
   }
+  cancelSpeech() {
+    const job = this.ttsJob;
+    if (!job) return;
+    this.ttsJob = null;
+    const child = this.workers.tts?.child;
+    if (child?.connected) child.send({type:'cancel', jobId:job.jobId});
+    job.resolve({cancelled: true});
+  }
+  setTts(value) {
+    this.tts = ttsSettings.resolve({...this.tts, ...value});
+    return this.tts;
+  }
   // partLimit: first text part size. The default keeps the phone/browser path's fast first audio.
-  async synthesize(text, {onChunk, isCancelled = () => false, partLimit = 40, normalize} = {}) {
+  // maxChunkSamples: optional WAV chunk size cap (Infinity avoids redundant slicing/rejoining in PcController).
+  async synthesize(text, {onChunk, isCancelled = () => false, partLimit = 40, maxChunkSamples = 48000, normalize, tts} = {}) {
     // normalize: optional options for the normaliser (the PC path passes the reply's date order).
     const key = normalize ? text + '\0' + JSON.stringify(normalize) : text;
     let spoken = this.normalized.get(key);
@@ -114,31 +164,82 @@ class NativeSpeechEngine {
     }
     if (isCancelled()) return [];
     if (this.synthesizer) return this.synthesizer.synthesize(spoken);
+    const ttsCfg = tts ? ttsSettings.resolve({...this.tts, ...tts}) : this.tts;
+    const cachePrefix = ttsSettings.cacheKeyPrefix(ttsCfg) + '\0';
     const child = await this.worker('tts');
+    if (isCancelled()) return [];
     const result = [];
+    const step = Number.isFinite(maxChunkSamples) && maxChunkSamples > 0 ? maxChunkSamples : Infinity;
     const deliver = audio => {
       if (isCancelled()) return;
       const samples = new Float32Array(audio.samples);
-      for (let offset = 0; offset < samples.length; offset += 48000) {
-        const chunk = wave(samples.subarray(offset, offset + 48000), audio.sampleRate);
+      if (samples.length <= step) {
+        const chunk = wave(samples, audio.sampleRate);
+        if (onChunk) onChunk(chunk); else result.push(chunk);
+        return;
+      }
+      for (let offset = 0; offset < samples.length; offset += step) {
+        const chunk = wave(samples.subarray(offset, offset + step), audio.sampleRate);
         if (onChunk) onChunk(chunk); else result.push(chunk);
       }
     };
-    // Bound each WAV below the wire message limit. Preserve NeMo output exactly.
-    for (const part of speechChunks(spoken,partLimit)) {
+    // Avoid re-splitting a unit that was already within partLimit before normalization expanded numbers/dates,
+    // while keeping each synthesis call bounded for responsive streaming.
+    const parts = text.length <= partLimit && spoken.length <= 400
+      ? (spoken ? [spoken] : [])
+      : speechChunks(spoken, text.length <= partLimit ? Math.max(partLimit, 320) : partLimit);
+    for (const part of parts) {
       if (isCancelled()) break;
+      const cacheKey = cachePrefix + part;
+      const cached = this.audioCache.get(cacheKey);
+      if (cached) {
+        deliver(cached);
+        continue;
+      }
       let streamed = false;
-      const audio = this.audioCache.get(part) || await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { this.ttsJob = null; child.kill(); reject(Error('Speech synthesis timed out.')); }, 60000);
-        this.ttsJob = {onChunk:value => {streamed = true; deliver(value);}, resolve:value => {clearTimeout(timer); resolve(value);}, reject:error => {clearTimeout(timer); reject(error);}};
-        child.send({type:'speak', text:part, spokenText:part, stream:true, epoch:0, replyId:'service', index:0});
+      const streamedChunks = [];
+      let streamedRate = 22050;
+      const jobId = ++this.nextJobId;
+      const audio = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (this.ttsJob?.jobId === jobId) this.ttsJob = null;
+          child.kill();
+          reject(Error('Speech synthesis timed out.'));
+        }, 60000);
+        this.ttsJob = {
+          jobId,
+          onChunk: value => {
+            if (isCancelled()) {
+              if (child.connected) child.send({type:'cancel', jobId});
+              return;
+            }
+            streamed = true;
+            if (value.sampleRate) streamedRate = value.sampleRate;
+            streamedChunks.push(new Float32Array(value.samples));
+            deliver(value);
+          },
+          resolve: value => { clearTimeout(timer); resolve(value); },
+          reject: error => { clearTimeout(timer); reject(error); }
+        };
+        child.send({
+          type:'speak', jobId, text:part, spokenText:part, stream:true,
+          voice:ttsCfg.voice, sid:ttsCfg.sid, speed:ttsCfg.speed, silenceScale:ttsCfg.silenceScale,
+          epoch:0, replyId:'service', index:0
+        });
       });
-      this.audioCache.put(part, audio);
-      if (isCancelled()) break;
-      if (!streamed) deliver(audio);
+      if (audio?.cancelled || isCancelled()) break;
+      if (streamed && !audio.samples) {
+        if (streamedChunks.length) {
+          const merged = concatFloat32(streamedChunks);
+          this.audioCache.put(cacheKey, {samples: merged.buffer, sampleRate: audio.sampleRate || streamedRate});
+        }
+      } else if (audio?.samples) {
+        this.audioCache.put(cacheKey, audio);
+        if (!streamed) deliver(audio);
+      }
     }
     return result;
   }
-  close() { if (this.capture) this.cancel(this.capture.id); for (const item of Object.values(this.workers)) item.child.kill(); this.normalizer.close(); this.synthesizer?.close?.(); }
+  close() { if (this.capture) this.cancel(this.capture.id); this.cancelSpeech(); for (const item of Object.values(this.workers)) item.child.kill(); this.normalizer.close(); this.synthesizer?.close?.(); }
 }
 module.exports = {NativeSpeechEngine, wave};

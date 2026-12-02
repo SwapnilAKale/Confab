@@ -541,6 +541,6 @@ Work through this list in order. Every call's `reason` and the `talkback` field 
 
 **Does it work with a cloud-hosted backend?** Only for the part of your app that runs on the user's PC. The calls must come from a process on the same PC, signed in as the same Windows user: the service listens only on `127.0.0.1`, the token is readable only by that user, and requests from browsers are refused. If your agent's backend runs in the cloud, make the calls from its local part, such as a desktop app, a command-line client or a local server, when it sends the message and when it receives the final answer.
 
-**Can I choose the voice?** Not at the moment. Confab uses one fixed Kokoro voice for all agents.
+**Can I choose the voice?** Yes — from the tray menu (**Read-aloud → Voice…**) or via `"tts"` in `settings.json`, users can switch between the default US English voice (`ljspeech`) and UK English (`cori`), and adjust playback speed (`0.5×`–`2×`).
 
 **How do I turn the integration off without removing the code?** In your own code, skip the two calls behind a flag of your choice. They are optional for your agent, which works the same without them. For the user, the tray's **Off** mode silences every agent, and quitting Confab makes every call answer `unavailable` until it starts again.

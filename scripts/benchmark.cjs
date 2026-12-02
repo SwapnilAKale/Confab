@@ -7,7 +7,7 @@
 // Usage: node scripts/benchmark.cjs [--dir <folder>] [--synthetic] [--mic]
 //   --dir        dictation clips, one .wav (16 kHz mono) and one .txt reference each. Default:
 //                test-output/my-recordings, recorded with scripts/record-test-voice.cjs.
-//   --synthetic  also dictate the 12 test prompts spoken by the bundled Kokoro voice. This checks the pipeline;
+//   --synthetic  also dictate the 12 test prompts spoken by the bundled Piper voice. This checks the pipeline;
 //                it does not measure accuracy on human speech.
 //   --mic        open the default microphone 5 times on a worker thread (as the service does) and 5 times on
 //                the main thread, timing the open and the longest main-thread stall.
@@ -106,7 +106,7 @@ async function cpuBusy(){const sample=()=>os.cpus().reduce((a,c)=>{const t=Objec
 
 (async()=>{
  const machine={cpu:os.cpus()[0]?.model.trim(),logicalCores:os.cpus().length,memoryGB:Math.round(os.totalmem()/2**30),windows:os.release(),node:process.version,busyBeforeStart:await cpuBusy()};
- const result={at:new Date().toISOString(),machine,models:{dictation:require('../src/recognition-engine.cjs').info.name,speech:'Kokoro multi-lang v1.0, speaker 3, 6 threads',detector:'Silero VAD'}};
+ const result={at:new Date().toISOString(),machine,models:{dictation:require('../src/recognition-engine.cjs').info.name,speech:'Piper en_US-ljspeech-high, 4 threads',detector:'Silero VAD'}};
  line('Confab speech benchmark on '+machine.cpu+' ('+machine.logicalCores+' threads, '+machine.memoryGB+' GB), Node '+machine.node);
  line('CPU busy before start: '+pct(machine.busyBeforeStart)+(machine.busyBeforeStart>.15?'. WARNING: other programs are using the CPU, so the timings below are slower than normal. Close them, plug in the charger and run again.':''));
  const {input,audio}=standIns();
@@ -124,7 +124,7 @@ async function cpuBusy(){const sample=()=>os.cpus().reduce((a,c)=>{const t=Objec
   const runs=[];
   for(const [name,reference] of PROMPTS){const {samples,rate}=wavSamples(await engine.synthesize(reference,{partLimit:160}));const speech=resample(samples,rate,16000),clip=new Float32Array(8000+speech.length+12800);clip.set(speech,8000);
    runs.push({name,reference,samples:clip,...await dictate(c,input,audio,clip)});}
-  result.syntheticDictation=reportDictation('Dictation: Kokoro voice (pipeline check, not human speech)',runs);
+  result.syntheticDictation=reportDictation('Dictation: Piper voice (pipeline check, not human speech)',runs);
  }
 
  line('\nRead-aloud ('+REPLIES.length+' replies, default limit of 3 sentences / 400 characters)');

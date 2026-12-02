@@ -155,10 +155,14 @@ function speechUnits(text, limit = 160, {first = 50, second = 120} = {}) {
 
 // Spoken opening: only the start of a reply is read aloud. Takes the first prose paragraph (after any
 // leading headings), stopping at a blank line, heading, list item, table, quote or code fence, then
-// at most `sentences` sentences and `chars` characters (always at least the first sentence). If
-// that paragraph is missing, the start of the reply is used instead. `cut` is true when anything
-// else in the reply was left out. sentences = 0 and chars = 0 mean the full reply.
+// at most `sentences` sentences and `chars` characters (always at least the first sentence). When a
+// reply starts directly with a list (after optional headings), or opens with a short colon lead-in
+// ("I made three changes:") followed by a list, the opening includes the first list items up to the
+// same sentence and character caps instead of stopping at the bare lead-in. If that paragraph is
+// missing, the start of the reply is used instead. `cut` is true when anything else in the reply was
+// left out. sentences = 0 and chars = 0 mean the full reply.
 const OPENING_STOP = /^\s*(?:#{1,6}\s|[-*+•]\s|\d{1,3}[.)]\s|>|\||```|~~~)/;
+const OPENING_LIST_ITEM = /^\s*(?:[-*+•]|\d{1,3}[.)])\s+(.+?)\s*$/;
 function spokenOpening(raw, {sentences = 3, chars = 400} = {}) {
   const text = String(raw ?? '').replace(/\r\n?/g, '\n').trim();
   if (!text || (!(sentences > 0) && !(chars > 0))) return {text, cut: false};
@@ -166,7 +170,39 @@ function spokenOpening(raw, {sentences = 3, chars = 400} = {}) {
   while (i < lines.length && (!lines[i].trim() || /^\s*#{1,6}\s/.test(lines[i]))) i++;
   const paragraph = [];
   for (; i < lines.length && lines[i].trim() && !OPENING_STOP.test(lines[i]); i++) paragraph.push(lines[i].trim());
-  const source = paragraph.length ? paragraph.join(' ') : text;
+  let listAt = i;
+  while (listAt < lines.length && !lines[listAt].trim()) listAt++;
+  const leadText = paragraph.join(' ');
+  const includeList = listAt < lines.length && OPENING_LIST_ITEM.test(lines[listAt]) &&
+    (!paragraph.length || (leadText.endsWith(':') && leadText.length <= 140));
+  if (includeList) {
+    const items = [];
+    let k = listAt;
+    while (k < lines.length) {
+      const m = OPENING_LIST_ITEM.exec(lines[k]);
+      if (m) {
+        const body = m[1].trim();
+        if (body) items.push(/[.!?]$/.test(body) ? body : body.replace(/[:;,]$/, '') + '.');
+        k++;
+        continue;
+      }
+      // Allow a single blank line between loose list items, but stop at any non-list block.
+      if (!lines[k].trim() && k + 1 < lines.length && OPENING_LIST_ITEM.test(lines[k + 1])) { k++; continue; }
+      break;
+    }
+    if (items.length) {
+      const entries = leadText ? [leadText + ' ' + items[0], ...items.slice(1)] : items;
+      const picked = [];
+      for (const entry of entries) {
+        if (sentences > 0 && picked.length >= sentences) break;
+        if (chars > 0 && picked.length && picked.join(' ').length + 1 + entry.length > chars) break;
+        picked.push(entry);
+      }
+      const hasMoreAfterList = lines.slice(k).some(l => l.trim());
+      return {text: picked.join(' ').trim(), cut: picked.length < entries.length || hasMoreAfterList};
+    }
+  }
+  const source = paragraph.length ? leadText : text;
   const all = source.split(/(?<=[.!?])\s+/).filter(Boolean), picked = [];
   for (const sentence of all) {
     if (sentences > 0 && picked.length >= sentences) break;
