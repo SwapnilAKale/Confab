@@ -108,12 +108,19 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
   if(DIALOGS.includes(action)){
    const syncVocabulary=()=>{
     if(closing)return;
-    const next=profileApi.settings(profile).vocabulary;
-    if(JSON.stringify(next)!==JSON.stringify(settings.vocabulary)){
-     settings.vocabulary=next;
+    const latest=profileApi.settings(profile);
+    let changed=false;
+    if(JSON.stringify(latest.vocabulary)!==JSON.stringify(settings.vocabulary)){
+     settings.vocabulary=latest.vocabulary;
      engine.reload?.();
-     tray.update(state());
+     changed=true;
     }
+    if(JSON.stringify(latest.tts)!==JSON.stringify(settings.tts)){
+     settings.tts=latest.tts;
+     engine.setTts?.(settings.tts);
+     changed=true;
+    }
+    if(changed)tray.update(state());
    };
    const syncTts=()=>{
     if(closing)return;
@@ -169,6 +176,8 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
   if(MODE_ACTIONS[action])setMode(MODE_ACTIONS[action]);
   else if(action==='readAloud')setMode(gate.mode==='off'?'talkback':'off');
   else if(action==='mute'){controller.toggleMute();tray.update({...state()});return;}
+  else if(action==='replayLast'){controller.replayLast();tray.update({...state()});return;}
+  else if(action==='resumeLast'){controller.resumeStopped();tray.update({...state()});return;}
   else if(action==='fullReply'){settings.fullReply=!settings.fullReply;controller.spoken=spokenLimits();}
   else if(action.startsWith('voice:')){settings.tts=ttsSettings.resolve({...settings.tts,voice:action.slice(6)});engine.setTts?.(settings.tts);}
   else if(action.startsWith('speed:')){settings.tts=ttsSettings.resolve({...settings.tts,speed:Number(action.slice(6))});engine.setTts?.(settings.tts);}
@@ -226,8 +235,57 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
   // a turn, including in-between ones. The newest candidate per session and turn replaces the previous one and is
   // judged only when 'reply-end' arrives with status completed (or none); aborted or errored turns are discarded.
   // Text stays in memory; an uncommitted candidate is dropped after CANDIDATE_MS.
-  const candidates=new Map(),ended=new Map(),CANDIDATE_MS=30*60000,END_GRACE_MS=holdMs;
+  const candidates=new Map(),ended=new Map(),streams=new Map(),CANDIDATE_MS=30*60000,END_GRACE_MS=holdMs;
   const later=meta=>(code,value,m)=>record({...m,route:'/event',event:'reply',status:code,accepted:value.accepted===true,reason:value.reason,...(value.detail?{detail:value.detail}:{})});
+  function replyChunk(key,turnId,text,id,isFinal,meta,answer){
+   if(seen.has(key+':'+id)){answer(200,{accepted:false,reason:'duplicate'},meta);return;}
+   seen.set(key+':'+id,Date.now());while(seen.size>1000)seen.delete(seen.keys().next().value);
+   const slot=key+'\0'+(turnId||'');
+   let stream=streams.get(slot);
+   if(!stream){
+    const decision=gate.reply(key,turnId);
+    meta={...meta,decision:decision.decision};
+    const timer=setTimeout(()=>streams.delete(slot),CANDIDATE_MS);timer.unref?.();
+    stream={speak:decision.speak,decision:decision.decision,rawParts:[],spokenChars:0,capped:false,first:true,done:false,timer};
+    streams.set(slot,stream);
+    while(streams.size>50){const [firstKey,val]=streams.entries().next().value;clearTimeout(val.timer);streams.delete(firstKey);}
+   }else{
+    meta={...meta,decision:stream.decision};
+   }
+   if(stream.done){answer(200,{accepted:false,reason:'stream_ended'},meta);return;}
+   if(!stream.speak){
+    if(isFinal){clearTimeout(stream.timer);streams.delete(slot);}
+    answer(200,{accepted:false,reason:stream.decision==='mode_off'?'disabled':'not_talkback'},meta);
+    return;
+   }
+   const piece=String(text||'').trim();
+   let queued=false;
+   if(piece){
+    stream.rawParts.push(piece);
+    const fullRaw=stream.rawParts.join(' ');
+    const limits=spokenLimits();
+    if(!stream.capped){
+     if(limits.chars>0&&stream.spokenChars>=limits.chars){
+      stream.capped=true;
+      if(controller.lastSpokenReply)controller.lastSpokenReply.raw=fullRaw;
+     }else{
+      queued=controller.reply(piece,{streamChunk:true,streamRaw:fullRaw,streamFirst:stream.first});
+      stream.first=false;
+      if(queued){
+       stream.spokenChars+=piece.length;
+       if(limits.chars>0&&stream.spokenChars>=limits.chars)stream.capped=true;
+      }
+     }
+    }else if(controller.lastSpokenReply){
+     controller.lastSpokenReply.raw=fullRaw;
+    }
+   }
+   if(isFinal){
+    stream.done=true;clearTimeout(stream.timer);streams.delete(slot);
+    if(stream.rawParts.length&&controller.lastSpokenReply)controller.lastSpokenReply.raw=stream.rawParts.join(' ');
+   }
+   answer(queued?202:200,{accepted:true,reason:queued?'queued':isFinal?'stream_ended':stream.capped?'capped':'accepted'},meta);
+  }
   function candidate(key,turnId,text,id,meta,answer){
    const slot=key+'\0'+(turnId||'');
    // The end event can arrive first; a candidate within the grace period is then the final answer.
@@ -238,7 +296,10 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
    answer(202,{accepted:true,reason:'candidate'},{...meta,decision:'candidate'});
   }
   function replyEnd(key,turnId,status,meta,answer){
-   const slot=key+'\0'+(turnId||''),c=candidates.get(slot);
+   const slot=key+'\0'+(turnId||'');
+   const st=streams.get(slot);
+   if(st){st.done=true;clearTimeout(st.timer);streams.delete(slot);answer(200,{accepted:true,reason:'stream_ended'},meta);return;}
+   const c=candidates.get(slot);
    if(!c){ended.set(slot,{at:Date.now(),status});while(ended.size>50)ended.delete(ended.keys().next().value);answer(200,{accepted:true,reason:'no_candidate'},meta);return;}
    candidates.delete(slot);clearTimeout(c.timer);
    if(status&&status!=='completed'){answer(200,{accepted:true,reason:'discarded',detail:status},meta);return;}
@@ -280,15 +341,16 @@ async function run(root,{profile=profileApi.profileDir(),createTray,createInput,
     if(!data||typeof data!=='object'||typeof data.agent!=='string'||!data.agent||data.agent.length>100||typeof data.sessionId!=='string'||data.sessionId.length>200)throw invalid('invalid_identity');
     meta.agent=data.agent;meta.session=data.sessionId;meta.event=typeof data.event==='string'?data.event.slice(0,20):null;
     // 'prompt' is the previous name of 'turn' (no text, so it never matches a talk-back).
-    if(!['reply','reply-end','turn','prompt','detach'].includes(data.event))throw invalid('unknown_event');
+    if(!['reply','reply-chunk','reply-end','turn','prompt','detach'].includes(data.event))throw invalid('unknown_event');
     const turnId=optionalId(data.turnId,'invalid_turn_id');if(turnId)meta.turn=turnId;
     if(data.event==='turn'&&data.text!==undefined&&(typeof data.text!=='string'||data.text.length>60000))throw invalid('invalid_text');
-    if(data.event==='reply'){if(typeof data.text!=='string'||data.text.length>60000)throw invalid('invalid_text');if(data.id===undefined||data.id===null||data.id==='')throw invalid('missing_id');optionalId(data.id,'invalid_id');}
+    if(data.event==='reply'||data.event==='reply-chunk'){if(typeof data.text!=='string'||data.text.length>60000)throw invalid('invalid_text');if(data.id===undefined||data.id===null||data.id==='')throw invalid('missing_id');optionalId(data.id,'invalid_id');}
     if(settings.paused){respond(res,200,{accepted:false,reason:'paused'},meta);return;}
     const key=data.agent+':'+data.sessionId;
     if(data.event==='turn'||data.event==='prompt'){const decision=gate.turn(key,turnId,data.event==='turn'?data.text:undefined);meta.decision=decision;if(gate.lastMismatch)meta.match=gate.lastMismatch;respond(res,200,{accepted:true,reason:decision},meta);if(decision==='match')releaseHeld(key,turnId);return;}
     if(data.event==='detach'){gate.detach(key);respond(res,200,{accepted:true,reason:'recorded'},meta);return;}
     const answer=(code,value,m)=>respond(res,code,value,m);
+    if(data.event==='reply-chunk'){replyChunk(key,turnId,data.text,data.id,data.final===true,meta,answer);return;}
     // Cursor reports every assistant message of a turn; only the last one before 'reply-end' is the answer.
     if(data.event==='reply'&&data.final===false){candidate(key,turnId,data.text,data.id,meta,answer);return;}
     if(data.event==='reply-end'){replyEnd(key,turnId,typeof data.status==='string'?data.status.slice(0,20):null,meta,answer);return;}

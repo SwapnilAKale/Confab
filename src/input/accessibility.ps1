@@ -39,7 +39,19 @@ function Read-FocusedField($request) {
     if ($element.Current.FrameworkId -eq 'Chrome' -and (([string]$element.Current.ClassName) -split '\s+') -contains 'xterm-helper-textarea') { $result.unreadable = $true }
     if ($null -ne $document) { $result.documentId = $document.GetRuntimeId() -join ','; $name = [string]$document.Current.Name; $result.documentName = if ($name.Length -gt 300) { $name.Substring(0,300) } else { $name } }
     if ($request.includeText) {
-        if ($hasValue) { $result.value = $valuePattern.Current.Value } else { $result.value = $textPattern.DocumentRange.GetText(60000) }
+        $val = $null
+        if ($hasValue) { try { $val = [string]$valuePattern.Current.Value } catch { $val = $null } }
+        if ($null -eq $textPattern) { [void]$element.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$textPattern) }
+        $txt = $null
+        if ($null -ne $textPattern) { try { $txt = [string]$textPattern.DocumentRange.GetText(60000) } catch { $txt = $null } }
+        if ($null -ne $val -and $val.Length -gt 0) {
+            $result.value = $val
+            if ($null -ne $txt -and $txt -ne $val) { $result.textValue = $txt }
+        } elseif ($null -ne $txt) {
+            $result.value = $txt
+        } else {
+            $result.value = if ($null -ne $val) { $val } else { '' }
+        }
     }
     return $result
 }

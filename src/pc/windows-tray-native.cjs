@@ -47,7 +47,7 @@ const MODES=[[4,'talkback','Talk-back only'],[6,'off','Off']];
 const ttsSettings=require('../tts-settings.cjs');
 const SPEED_ITEMS=ttsSettings.SPEEDS.map((speed,i)=>({menuId:200+i,speed,label:ttsSettings.speedLabel(speed)}));
 const MENU_ACTIONS=Object.freeze({
- 2:'pause',3:'quit',7:'badge',8:'agents',9:'diagnose',10:'uninstall',11:'fullReply',12:'checkUpdates',13:'installUpdate',14:'mute',15:'checkNow',16:'restart',17:'vocabulary',18:'voice',
+ 2:'pause',3:'quit',7:'badge',8:'agents',9:'diagnose',10:'uninstall',11:'fullReply',12:'checkUpdates',13:'installUpdate',14:'mute',15:'checkNow',16:'restart',17:'vocabulary',18:'voice',20:'replayLast',22:'resumeLast',
  ...Object.fromEntries(MODES.map(([id,mode])=>[id,'mode:'+mode])),
  ...Object.fromEntries(SPEED_ITEMS.map(s=>[s.menuId,'speed:'+s.speed]))
 });
@@ -56,7 +56,7 @@ function speedEntries(currentSpeed){
  return SPEED_ITEMS.map(s=>[0x200|(Math.abs(currentSpeed-s.speed)<0.001?8:0),s.menuId,s.label]);
 }
 // Informational rows for the registered shortcuts, from the service's live key set (custom keys included).
-const HOTKEY_ROWS=[['capture','Dictate'],['talkback','Talk-back'],['voice','Voice mode'],['disarm','Cancel'],['arm','Arm text box']];
+const HOTKEY_ROWS=[['capture','Dictate'],['talkback','Talk-back'],['voice','Voice mode'],['disarm','Cancel / Resume'],['arm','Arm text box']];
 function hotkeyRows(state){const keys=state.hotkeys||{},missing=state.hotkeysUnavailable||[];return HOTKEY_ROWS.filter(([action])=>keys[action]).map(([action,name])=>[2,0,name+': '+keys[action]+(missing.includes(keys[action])?' (in use elsewhere)':'')]);}
 class NativeTray {
  constructor({onAction=()=>{}, onError=()=>{}, requestMenu}={}) {
@@ -130,7 +130,7 @@ class NativeTray {
    const updateRow=this.state.updating&&this.state.updateAvailable?.version?[1,13,'Updating to v'+this.state.updateAvailable.version+'…']:this.state.updateAvailable?.version?[0,13,'Restart to update (v'+this.state.updateAvailable.version+')']:[1,13,'Restart to update'];
    const checkNowRow=[this.state.checkingUpdate||this.state.updating?1:0,15,this.state.checkingUpdate?'Checking for updates…':'Check for updates…'];
    addItems([[2,0,'Confab: models '+this.state.models+(this.state.paused?' / paused':'')],[0x800,0,null]]);
-   addSubmenu(readLabel,[...MODES.map(([id,mode,label])=>[0x200|(this.state.readMode===mode?8:0),id,label]),[0x800,0,null],[this.state.fullReply?8:0,11,'Read full reply'],[0x800,0,null],[0,18,voiceLabel],{submenu:speedLabel,items:speedEntries(tts.speed)}]);
+   addSubmenu(readLabel,[...MODES.map(([id,mode,label])=>[0x200|(this.state.readMode===mode?8:0),id,label]),[0x800,0,null],[this.state.fullReply?8:0,11,'Read full reply'],[this.state.hasLastReply?0:1,20,'Replay last reply'],[this.state.canResumeReply?0:1,22,'Resume stopped reply'],[0x800,0,null],[0,18,voiceLabel],{submenu:speedLabel,items:speedEntries(tts.speed)}]);
    addSubmenu(shortcutsLabel,[...rows,...(rows.length?[[0x800,0,null]]:[]),[this.state.paused?8:0,2,'Pause hotkeys'],[(this.state.voice?.muted?8:0)|(this.state.voice?.on?0:1),14,'Mute voice mode (tap Ctrl+Shift)']]);
    addItems([[this.state.badge===false?0:8,7,'Status badge near pointer'],[0x800,0,null],[0,17,'Custom words…'],[0,8,'Connect agents…'],[0,9,'Diagnose…']]);
    addSubmenu(updatesLabel,[updateRow,checkNowRow,[0x800,0,null],[this.state.checkUpdates===false?0:8,12,'Check for updates automatically']]);

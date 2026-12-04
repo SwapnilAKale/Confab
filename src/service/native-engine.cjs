@@ -148,23 +148,25 @@ class NativeSpeechEngine {
   }
   setTts(value) {
     this.tts = ttsSettings.resolve({...this.tts, ...value});
+    this.normalized.clear();
     return this.tts;
   }
   // partLimit: first text part size. The default keeps the phone/browser path's fast first audio.
   // maxChunkSamples: optional WAV chunk size cap (Infinity avoids redundant slicing/rejoining in PcController).
   async synthesize(text, {onChunk, isCancelled = () => false, partLimit = 40, maxChunkSamples = 48000, normalize, tts} = {}) {
+    const ttsCfg = tts ? ttsSettings.resolve({...this.tts, ...tts}) : this.tts;
+    const prepared = ttsCfg.pronunciations ? ttsSettings.applyPronunciations(text, ttsCfg.pronunciations) : text;
     // normalize: optional options for the normaliser (the PC path passes the reply's date order).
-    const key = normalize ? text + '\0' + JSON.stringify(normalize) : text;
+    const key = normalize ? prepared + '\0' + JSON.stringify(normalize) : prepared;
     let spoken = this.normalized.get(key);
     if (spoken === undefined) {
-      try { spoken = await (normalize ? this.normalizer.normalize(text, normalize) : this.normalizer.normalize(text)); }
-      catch (error) { if (!this.optionalNormalizer) throw error; this.normalizerError = error.message; spoken = text; }
+      try { spoken = await (normalize ? this.normalizer.normalize(prepared, normalize) : this.normalizer.normalize(prepared)); }
+      catch (error) { if (!this.optionalNormalizer) throw error; this.normalizerError = error.message; spoken = prepared; }
       this.normalized.set(key, spoken);
       while (this.normalized.size > 100) this.normalized.delete(this.normalized.keys().next().value);
     }
     if (isCancelled()) return [];
     if (this.synthesizer) return this.synthesizer.synthesize(spoken);
-    const ttsCfg = tts ? ttsSettings.resolve({...this.tts, ...tts}) : this.tts;
     const cachePrefix = ttsSettings.cacheKeyPrefix(ttsCfg) + '\0';
     const child = await this.worker('tts');
     if (isCancelled()) return [];

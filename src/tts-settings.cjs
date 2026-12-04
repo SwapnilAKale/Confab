@@ -39,7 +39,43 @@ const ID_TO_VOICE = Object.freeze({0: 'ljspeech'});
 const SPEEDS = Object.freeze([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
 const DEFAULTS = Object.freeze({voice: 'ljspeech', sid: 0, speed: 1.0, silenceScale: 0.2});
 const RANGES = Object.freeze({sid: [0, 0], speed: [0.5, 2.0], silenceScale: [0.05, 1.0]});
+const MAX_PRONUNCIATIONS = 200;
+const MAX_PRONUNCIATION_CHARS = 80;
 const ENV = 'CONFAB_TTS';
+
+function resolvePronunciations(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof k !== 'string' || typeof v !== 'string') continue;
+    const from = k.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_PRONUNCIATION_CHARS);
+    const to = v.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_PRONUNCIATION_CHARS);
+    if (!from || !to) continue;
+    out[from] = to;
+    if (++count >= MAX_PRONUNCIATIONS) break;
+  }
+  return out;
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function applyPronunciations(text, pronunciations) {
+  if (typeof text !== 'string' || !text) return text;
+  const map = resolvePronunciations(pronunciations);
+  const entries = Object.entries(map).sort((a, b) => b[0].length - a[0].length);
+  if (!entries.length) return text;
+  let out = text;
+  for (const [from, to] of entries) {
+    const pattern = from.split(/\s+/).map(escapeRegExp).join('\\s+');
+    const lead = /^\w/.test(from) ? '\\b' : '(?<!\\w)';
+    const trail = /\w$/.test(from) ? '\\b' : '(?!\\w)';
+    out = out.replace(new RegExp(lead + pattern + trail, 'gi'), () => to);
+  }
+  return out;
+}
 
 function voiceSpec(id) {
   const key = typeof id === 'string' ? VOICE_ALIASES[id.trim().toLowerCase()] : null;
@@ -70,12 +106,16 @@ function resolve(value) {
   const sid = spec.sid;
   const speed = Math.round(clamp(v.speed, RANGES.speed, DEFAULTS.speed) * 100) / 100;
   const silenceScale = Math.round(clamp(v.silenceScale, RANGES.silenceScale, DEFAULTS.silenceScale) * 100) / 100;
-  return {voice, sid, speed, silenceScale};
+  const pronunciations = resolvePronunciations(v.pronunciations);
+  return Object.keys(pronunciations).length
+    ? {voice, sid, speed, silenceScale, pronunciations}
+    : {voice, sid, speed, silenceScale};
 }
 
 function cacheKeyPrefix(value) {
   const r = resolve(value);
-  return `piper-${r.voice}-sid${r.sid}-speed${r.speed}-sil${r.silenceScale}`;
+  const pronKey = r.pronunciations ? '-p' + JSON.stringify(r.pronunciations) : '';
+  return `piper-${r.voice}-sid${r.sid}-speed${r.speed}-sil${r.silenceScale}${pronKey}`;
 }
 
 function toEnv(value) {
@@ -87,6 +127,6 @@ function fromEnv(env = process.env) {
 }
 
 module.exports = {
-  VOICES, ID_TO_VOICE, ENGLISH_VOICES, VOICE_SPECS, SPEEDS, DEFAULTS, RANGES,
-  voiceSpec, voiceName, speedLabel, resolve, cacheKeyPrefix, toEnv, fromEnv,
+  VOICES, ID_TO_VOICE, ENGLISH_VOICES, VOICE_SPECS, SPEEDS, DEFAULTS, RANGES, MAX_PRONUNCIATIONS,
+  voiceSpec, voiceName, speedLabel, resolvePronunciations, applyPronunciations, resolve, cacheKeyPrefix, toEnv, fromEnv,
 };

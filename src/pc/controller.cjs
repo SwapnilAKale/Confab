@@ -61,9 +61,9 @@ class PcController {
  async ready(){return this.readying||(this.readying=this.start());}
  async start(){const started=await this.input.ready;if(started.failed)throw Object.assign(Error('Windows dictation input unavailable'),{code:started.conflicts?.length?'shortcut_conflict':'native_input_failed'});if(started.conflicts?.length)this.shortcutConflict(started.conflicts);if(!this.lazy){await this.audio.probe();try{await this.engine.warmup();}catch(error){throw Object.assign(error,{code:'native_models_failed'});}}if(!this.closed)this.state='ready';}
  // Disarm: stop playback, clear queued replies, discard any recording (nothing is pasted) and cancel
- // the pending talk-back. The disarm cue plays when a recording or talk-back was cancelled;
- // otherwise a soft tick acknowledges the press.
- disarm(){const cancelled=!!this.capture;this.actions=this.actions.then(()=>this.cancelCapture({discard:true})).catch(e=>this.failCapture(e));this.cancelSpeech();let pending=false;try{pending=this.onDisarm()===true;}catch{}void this.cue(pending||cancelled?'disarmCue':'tick');this.flash=null;this.refreshBadge();return pending;}
+ // the pending talk-back. When nothing is active and a stopped reply is waiting, resume it instead.
+ // The disarm cue plays when a recording or talk-back was cancelled; otherwise a soft tick acknowledges the press.
+ disarm(){const cancelled=!!this.capture;const wasSpeaking=!!(this.lastSpeech&&['queued','synthesizing','playing'].includes(this.lastSpeech.state));this.actions=this.actions.then(()=>this.cancelCapture({discard:true})).catch(e=>this.failCapture(e));this.cancelSpeech();let pending=false;try{pending=this.onDisarm()===true;}catch{}if(!cancelled&&!wasSpeaking&&!pending&&this.stoppedReply?.length&&!this.paused){this.flash=null;void this.cue('tick');this.resumeStopped();return false;}void this.cue(pending||cancelled?'disarmCue':'tick');this.flash=null;this.refreshBadge();return pending;}
  // Every press gets audible feedback; a press that cannot be carried out also flashes the badge.
  cue(name,...args){try{return Promise.resolve(this.audio[name]?.(...args)).catch(()=>{});}catch{return Promise.resolve();}}
  // The badge shows the reason's first sentence; the notification carries the whole message.
@@ -91,7 +91,7 @@ class PcController {
  failure(message){this.lastError=message;this.notificationAccepted=this.notify.failure(message);}
  // The voice key's label for messages, from the input's hotkeys.
  voiceKey(){return this.input.hotkeys?.voice?.label||'the voice mode key';}
- cancelSpeech(){this.selfEcho.stop();if(this.spokenEcho&&this.spokenEcho.endedAt===null)this.spokenEcho.endedAt=Date.now();this.generation++;if(this.lastSpeech&&['queued','synthesizing','playing'].includes(this.lastSpeech.state))this.lastSpeech={state:'cancelled',reason:'new_input_or_stop'};this.engine.cancelSpeech?.();this.audio.stopPlayback();this.refreshBadge();}
+ cancelSpeech(){const wasActive=this.lastSpeech&&['queued','synthesizing','playing'].includes(this.lastSpeech.state);if(wasActive){const rem=this.resumePoint(Date.now());if(rem.length)this.stoppedReply=rem;}this.selfEcho.stop();if(this.spokenEcho&&this.spokenEcho.endedAt===null)this.spokenEcho.endedAt=Date.now();this.generation++;if(wasActive)this.lastSpeech={state:'cancelled',reason:'new_input_or_stop'};this.engine.cancelSpeech?.();this.audio.stopPlayback();this.refreshBadge();}
  async startCapture({talkback=false}={}){
   // A press during startup waits for it instead of being dropped.
   if(this.state==='loading'&&this.readying)await this.readying.catch(()=>{});
@@ -301,10 +301,15 @@ class PcController {
  // discard (Disarm): drop the audio and any partial text; otherwise a partial draft is kept.
  async cancelCapture({discard=false}={}){const capture=this.capture;this.capture=null;clearTimeout(capture?.limit);clearTimeout(capture?.deadline);try{await this.audio.stop();}catch{}this.refreshBadge();if(capture){this.engine.cancel(capture.id);const partial=capture.voice?capture.parts.map(p=>p.text):capture.parts;if(partial.length&&!discard)await this.fallback(partial.join(' '),'Recording cancelled; partial draft saved.');}if(!this.closed)this.state='ready';await this.input.request('capture-reset');if(capture?.voice)await this.input.request('voice-reset');}
  // resume: the rest of a reply an interruption stopped (resumeReply); its text is already prepared, `raw` is the reply.
- reply(text,{resume=false,raw:original}={}){const raw=resume&&typeof original==='string'?original:text;
+ // full: bypass spoken opening limits and read the whole reply. force: explicit user replay even when readAloud is off.
+ // streamChunk: incremental sentence chunk from a streaming custom agent (skips per-chunk tick cue after the first chunk).
+ reply(text,{resume=false,raw:original,full=false,force=false,streamChunk=false,streamRaw=null,streamFirst=false}={}){const raw=resume&&typeof original==='string'?original:(typeof streamRaw==='string'?streamRaw:text);
   // A new reply replaces one stopped by an interruption.
-  if(!resume){this.metrics.replies++;if(this.capture?.voice)this.dropResume(this.capture);}if(this.paused||!this.readAloud||this.pendingReplies>=100){this.lastSpeech={state:'suppressed',reason:this.paused?'paused':!this.readAloud?'disabled':'queue_full'};return false;}// Only the opening is spoken (this.spoken); a short closing says when the rest was left out on purpose.
-  const prepared=resume?{ok:true,text}:spokenReply(text,this.spoken);if(!prepared.ok){this.metrics.suppressed++;this.lastSpeech={state:'suppressed',reason:prepared.reason,detail:prepared.detail};return false;}text=prepared.text;this.pendingReplies++;const generation=this.generation;this.lastSpeech={state:'queued'};const timing={receivedAt:Date.now(),chars:text.length};this.lastReply=timing;if(!resume)void this.cue('tick');
+  if(!resume&&(!streamChunk||streamFirst)){this.metrics.replies++;if(this.capture?.voice)this.dropResume(this.capture);}if(this.paused||(!this.readAloud&&!force)||this.pendingReplies>=100){this.lastSpeech={state:'suppressed',reason:this.paused?'paused':(!this.readAloud&&!force)?'disabled':'queue_full'};return false;}// Only the opening is spoken (this.spoken); a short closing says when the rest was left out on purpose.
+  const limits=full||streamChunk?{sentences:0,chars:0}:this.spoken;
+  const prepared=resume?{ok:true,text}:spokenReply(text,limits);if(!prepared.ok){this.metrics.suppressed++;this.lastSpeech={state:'suppressed',reason:prepared.reason,detail:prepared.detail};return false;}text=prepared.text;
+  if(!resume){this.lastSpokenReply={raw,text:streamChunk&&!streamFirst&&this.lastSpokenReply?this.lastSpokenReply.text+' '+text:text};}
+  this.pendingReplies++;const generation=this.generation;this.lastSpeech={state:'queued'};const timing={receivedAt:Date.now(),chars:text.length};this.lastReply=timing;if(!resume&&(!streamChunk||streamFirst))void this.cue('tick');
   // Where each piece of the reply starts playing (marks), so an interruption knows how far it got (resumePoint).
   const entry={generation,text,raw,units:null,marks:[]};this.replies.push(entry);this.refreshBadge();const mark=name=>{if(timing[name]===undefined)timing[name]=Date.now()-timing.receivedAt;};
   // A dictation in progress holds the reply until it ends; voice mode does not (the reply plays while it listens).
@@ -335,8 +340,24 @@ class PcController {
    }
    if(live()&&!playing&&buffered.length)begin();
    timing.synthesisMs=Date.now()-started;timing.audioMs=Math.round(doneSec*1000);timing.realTimeFactor=doneSec?Math.round(timing.synthesisMs/1000/doneSec*100)/100:null;
-   if(stream)await stream.end();await playback;mark('finishedMs');echo.endedAt=Date.now();if(generation===this.generation){this.metrics.played++;this.lastSpeech={state:'completed'};}
+   if(stream)await stream.end();await playback;mark('finishedMs');echo.endedAt=Date.now();if(generation===this.generation){this.metrics.played++;this.lastSpeech={state:'completed'};this.stoppedReply=null;}
   }).catch(()=>{if(!this.closed){this.lastSpeech={state:'failed',stage:this.lastSpeech?.state};this.failure('Reply read-aloud failed. Check your speakers and speech models.');}}).finally(()=>{this.replies=this.replies.filter(e=>e!==entry);if(this.spokenEcho&&this.spokenEcho.endedAt===null)this.spokenEcho.endedAt=Date.now();this.pendingReplies--;this.refreshBadge();});return true;
+ }
+ // Replays the last spoken reply, respecting the current "Read full reply" setting (this.spoken).
+ replayLast(){
+  if(this.paused||!this.lastSpokenReply?.raw)return false;
+  this.cancelSpeech();this.stoppedReply=null;
+  return this.reply(this.lastSpokenReply.raw,{force:true});
+ }
+ // Resumes from where the last interrupted/stopped reply left off (or replays the last reply if none was stopped mid-way).
+ resumeStopped(){
+  if(this.paused)return false;
+  const items=this.stoppedReply;
+  if(!items?.length)return this.replayLast();
+  this.cancelSpeech();this.stoppedReply=null;
+  let any=false;
+  for(const e of items)any=this.reply(e.text,{resume:true,raw:e.raw,force:true})||any;
+  return any;
  }
  // Plays a short voice sample through the shared engine and audio output without touching reply metrics or talk-back.
  previewVoice({text="Hello, this is Confab reading your agent's reply aloud.",tts,stop=false}={}){
@@ -361,7 +382,7 @@ class PcController {
   }).catch(()=>{});
   return true;
  }
- status(){return {badgeState:this.badgeState().name,lastMicStartMs:this.lastMicStartMs,lastReply:this.lastReply,state:this.state,metrics:{...this.metrics},lastInsertion:this.lastInsertion,lastRefusal:this.lastRefusal||null,lastCapture:this.lastCapture,lastSpeech:this.lastSpeech,voice:this.capture?.voice?{on:true,muted:this.capture.muted===true,echoCancel:this.capture.echoCancel===true,interrupt:this.voiceBargeIn(),resumePending:!!this.capture.resume,selfEcho:this.selfEcho.status()}:{on:false},lastVoice:this.lastVoice||null,lastError:this.lastError,notificationAccepted:this.notificationAccepted};}
+ status(){return {badgeState:this.badgeState().name,lastMicStartMs:this.lastMicStartMs,lastReply:this.lastReply,hasLastReply:!!this.lastSpokenReply,canResumeReply:!!(this.stoppedReply?.length),state:this.state,metrics:{...this.metrics},lastInsertion:this.lastInsertion,lastRefusal:this.lastRefusal||null,lastCapture:this.lastCapture,lastSpeech:this.lastSpeech,voice:this.capture?.voice?{on:true,muted:this.capture.muted===true,echoCancel:this.capture.echoCancel===true,interrupt:this.voiceBargeIn(),resumePending:!!this.capture.resume,selfEcho:this.selfEcho.status()}:{on:false},lastVoice:this.lastVoice||null,lastError:this.lastError,notificationAccepted:this.notificationAccepted};}
  async setPaused(paused){this.paused=paused;this.cancelSpeech();if(paused)await this.cancelCapture();if(this.input.setPaused?.(paused)===false){this.paused=true;this.failure('Dictation shortcut is in use. Close the other dictation instance before resuming.');return false;}return true;}
  setReadAloud(enabled){this.readAloud=enabled;if(!enabled)this.cancelSpeech();}
  async close(){if(this.closed)return;this.closed=true;this.state='stopping';clearTimeout(this.flashTimer);this.flash=null;this.cancelSpeech();try{await this.cancelCapture();}finally{try{this.input.close();}finally{try{this.engine.close();}finally{try{await this.audio.close();}finally{await this.notify.close();}}}}}

@@ -9,6 +9,52 @@ const RETITLE_MS=15000;
 // both released within TAP_MAX_MS of being held together, with no other key or mouse button in between (so every
 // Ctrl+Shift+key shortcut, Ctrl+Shift+click and Ctrl+Shift+arrow selection is not a tap).
 const TAP_POLL_MS=20,TAP_MAX_MS=800;
+function normalizePasteText(value){
+  return String(value||'')
+    .replace(/[\u200b-\u200d\ufeff]/g,'')
+    .replace(/\u00a0/g,' ')
+    .replace(/\r\n?/g,'\n')
+    .replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"')
+    .replace(/[ \t]+/g,' ')
+    .replace(/\n+/g,'\n')
+    .trim();
+}
+function stripMarkdownTokens(value){
+  return normalizePasteText(value)
+    .replace(/^(?:[-*\u2022]\s+|\d+[.)]\s+|#{1,6}\s+|>\s+)/gm,'')
+    .replace(/[`*_~]+/g,'')
+    .replace(/\s+/g,' ')
+    .trim();
+}
+function countOccurrences(haystack,needle){
+  if(!needle)return 0;
+  let count=0,pos=0;
+  while((pos=haystack.indexOf(needle,pos))!==-1){count++;pos+=needle.length;}
+  return count;
+}
+function fieldChangedWithText(beforeVal,afterVal,text){
+  if(typeof afterVal!=='string'||afterVal===beforeVal)return false;
+  const expEol=String(text||'').replace(/\r\n?/g,'\n');
+  const afterEol=afterVal.replace(/\r\n?/g,'\n');
+  if(afterEol.includes(expEol))return true;
+  const normExp=normalizePasteText(text);
+  const normAfter=normalizePasteText(afterVal);
+  const normBefore=normalizePasteText(beforeVal);
+  if(normExp.length>0&&normAfter!==normBefore&&normAfter.includes(normExp)&&(normAfter===normExp||countOccurrences(normAfter,normExp)>countOccurrences(normBefore,normExp)))return true;
+  const plainExp=stripMarkdownTokens(text);
+  const plainAfter=stripMarkdownTokens(afterVal);
+  const plainBefore=stripMarkdownTokens(beforeVal);
+  if(plainExp.length>=4&&plainAfter!==plainBefore&&plainAfter.includes(plainExp)&&(plainAfter===plainExp||countOccurrences(plainAfter,plainExp)>countOccurrences(plainBefore,plainExp)))return true;
+  return false;
+}
+function pasteVerified(before,after,text){
+  if(fieldChangedWithText(before?.value,after?.value,text))return true;
+  if(typeof after?.textValue==='string'){
+    const beforeTxt=typeof before?.textValue==='string'?before.textValue:before?.value;
+    if(fieldChangedWithText(beforeTxt,after.textValue,text))return true;
+  }
+  return false;
+}
 class ChordTap{
   constructor(){this.reset();}
   reset(){this.since=null;this.spoiled=false;this.any=false;}
@@ -198,12 +244,12 @@ class WindowsTextInput extends EventEmitter {
         return {status:'inserted',submitted:false,verified:false,reason:'box_unreadable'};
       }
       stage='verify_paste';let verified=false;
-      for(let i=0;i<8;i++){
+      for(let i=0;i<16;i++){
         await this.wait(50);
         reason=this.guard();if(reason)return {status:'uncertain',reason};
         const after=await this.field();
         if(after.status!=='editable')return {status:'uncertain',reason:after.reason};
-        if(typeof after.value==='string'&&after.value!==before.value&&after.value.includes(text)){verified=true;break;}
+        if(pasteVerified(before,after,text)){verified=true;break;}
       }
       if(!verified)return {status:'uncertain',reason:'text_unverified'};
       let clipboardRestored;

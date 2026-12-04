@@ -1,6 +1,6 @@
 {
   "name": "confab",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "private": true,
   "description": "Local, offline dictation and talk-back read-aloud for Windows, with hooks for coding agents.",
   "homepage": "https://github.com/SwapnilAKale/Confab",

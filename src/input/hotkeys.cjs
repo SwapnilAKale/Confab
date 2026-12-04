@@ -3,9 +3,9 @@
 // docs/DEVELOPER_GUIDE.md.
 const DEFAULT_HOTKEYS=Object.freeze({arm:'Ctrl+Shift+9',capture:'Ctrl+Shift+8',disarm:'Ctrl+Shift+0'});
 // Resident key set: a fourth action, talk-back, and a fifth, voice mode, registered after the other three so
-// their hotkey ids stay 1-3 (talk-back 4, voice 5). The three keys in use sit together: voice mode 6, talk-back 7,
-// dictate 8. Disarm (Cancel) has no key by default; "hotkeys": {"disarm": "Ctrl+Shift+0"} in settings.json sets one.
-const DEFAULT_TALKBACK='Ctrl+Shift+7',DEFAULT_VOICE='Ctrl+Shift+6',RESIDENT_DISARM='off';
+// their hotkey ids stay 1-3 (talk-back 4, voice 5). The keys sit together: voice mode 6, talk-back 7,
+// dictate 8, Cancel / Resume 0. Set "hotkeys": {"disarm": "off"} in settings.json to disable it.
+const DEFAULT_TALKBACK='Ctrl+Shift+7',DEFAULT_VOICE='Ctrl+Shift+6',RESIDENT_DISARM='Ctrl+Shift+0';
 // The arm action is off by default; "hotkeys": {"arm": "Ctrl+Shift+9"} in settings.json turns it on.
 // "off" keeps the action's position (hotkey ids are positional) but registers nothing. Voice mode and Disarm can be
 // "off" too.

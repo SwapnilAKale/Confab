@@ -154,3 +154,28 @@ test('voice mode ended while its turn is being pasted: the words stay pasted and
   assert.equal(state.enters,0,'no Enter');assert.equal(state.value,'last words','still pasted');
   api.paste=paste;native.voice=true;assert.equal((await native.insert(' next',true)).submitted,true,'while voice mode is on, a turn is still sent');assert.equal(state.enters,1);
 });
+test('rich-text editors that normalize NBSP, zero-width sentinels, or expose text via TextPattern still verify cleanly',async t=>{
+  {
+    const {native,state,api}=await setup(t);
+    api.paste=()=>{state.pastes++;state.value='\u200bHello\u00a0world\u200b';return true;};
+    const res=await native.insert('Hello world');
+    assert.equal(res.status,'inserted');
+  }
+  {
+    const {native,state,api,accessibility}=await setup(t);
+    state.value='Ask anything...';
+    let textPatternValue='';
+    accessibility.snapshot=async options=>({status:'editable',window:state.window,runtimeId:state.field,processId:1,...(options?.includeText?{value:state.value,textValue:textPatternValue}:{})});
+    api.paste=()=>{state.pastes++;textPatternValue='Check the dictation box';return true;};
+    const res=await native.insert('Check the dictation box');
+    assert.equal(res.status,'inserted');
+  }
+  {
+    const {native,state,api}=await setup(t);
+    api.paste=()=>{state.pastes++;state.value='Only half of';return true;};
+    const res=await native.insert('Only half of the dictated sentence',true);
+    assert.equal(res.status,'uncertain');
+    assert.equal(res.reason,'text_unverified');
+    assert.equal(state.enters,0);
+  }
+});

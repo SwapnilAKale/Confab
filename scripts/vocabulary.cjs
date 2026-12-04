@@ -4,7 +4,7 @@
 //   node scripts/vocabulary.cjs get [--profile <dir>] [--json]
 //   node scripts/vocabulary.cjs set --file <json> [--profile <dir>] [--json]
 const fs=require('node:fs'),path=require('node:path');
-const profileApi=require('../src/pc/profile.cjs'),vocab=require('../src/asr-vocabulary.cjs');
+const profileApi=require('../src/pc/profile.cjs'),vocab=require('../src/asr-vocabulary.cjs'),ttsSettings=require('../src/tts-settings.cjs');
 const ascii=text=>text.replace(/[\u007f-\uffff]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
 
 function readRawSettings(profile){
@@ -15,8 +15,10 @@ function readRawSettings(profile){
 }
 
 function getVocabulary(profile=profileApi.profileDir()){
- const current=vocab.resolve(readRawSettings(profile).vocabulary);
- return {...current,builtinCount:vocab.DEFAULT_TERMS.length};
+ const raw=readRawSettings(profile);
+ const current=vocab.resolve(raw.vocabulary);
+ const pronunciations=ttsSettings.resolvePronunciations(raw.tts?.pronunciations);
+ return {...current,pronunciations,builtinCount:vocab.DEFAULT_TERMS.length};
 }
 
 function saveVocabulary(incoming,profile=profileApi.profileDir()){
@@ -30,8 +32,16 @@ function saveVocabulary(incoming,profile=profileApi.profileDir()){
   terms:incoming.terms!==undefined?incoming.terms:existing.terms,
   replacements:incoming.replacements!==undefined?incoming.replacements:existing.replacements
  });
- profileApi.saveSettings(profile,{...raw,vocabulary:next});
- return {...next,builtinCount:vocab.DEFAULT_TERMS.length};
+ const nextRaw={...raw,vocabulary:next};
+ let pronunciations=ttsSettings.resolvePronunciations(raw.tts?.pronunciations);
+ if(incoming.pronunciations!==undefined){
+  const existingTts=ttsSettings.resolve(raw.tts);
+  const nextTts=ttsSettings.resolve({...existingTts,pronunciations:incoming.pronunciations});
+  pronunciations=ttsSettings.resolvePronunciations(nextTts.pronunciations);
+  nextRaw.tts=nextTts;
+ }
+ profileApi.saveSettings(profile,nextRaw);
+ return {...next,pronunciations,builtinCount:vocab.DEFAULT_TERMS.length};
 }
 
 module.exports={getVocabulary,saveVocabulary};

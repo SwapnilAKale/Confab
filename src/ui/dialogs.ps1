@@ -7,8 +7,9 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $font = New-Object System.Drawing.Font('Segoe UI', 9.5)
 $bold = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
 
-# Runs one of the app's scripts and returns its standard output (UTF-8).
-function Invoke-App([string[]]$arguments) {
+# Runs one of the app's scripts without freezing the WinForms UI thread (prevents Windows "Not Responding").
+$script:activeChildProc = $null
+function Invoke-App([string[]]$arguments, [scriptblock]$onTick = $null) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $Node
     $info.Arguments = (@((Join-Path $Root $arguments[0])) + $arguments[1..($arguments.Count - 1)] | ForEach-Object { '"' + $_ + '"' }) -join ' '
@@ -17,10 +18,31 @@ function Invoke-App([string[]]$arguments) {
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8; $info.StandardErrorEncoding = [Text.Encoding]::UTF8
     $info.WorkingDirectory = $env:TEMP
     $p = [System.Diagnostics.Process]::Start($info)
-    $errTask = $p.StandardError.ReadToEndAsync()
-    $out = $p.StandardOutput.ReadToEnd(); $p.WaitForExit()
-    if (-not $out.Trim() -and $errTask.Result) { return $errTask.Result }
-    return $out
+    $script:activeChildProc = $p
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $lastSec = -1
+    try {
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        while (-not ($p.HasExited -and $outTask.IsCompleted -and $errTask.IsCompleted)) {
+            [System.Windows.Forms.Application]::DoEvents()
+            if ($null -ne $onTick) {
+                $sec = [int]$sw.Elapsed.TotalSeconds
+                if ($sec -ne $lastSec) {
+                    $lastSec = $sec
+                    try { & $onTick $sec } catch { }
+                }
+            }
+            [System.Threading.Thread]::Sleep(25)
+        }
+        $out = $outTask.Result
+        $err = $errTask.Result
+        if (-not $out.Trim() -and $err) { return $err }
+        return $out
+    } finally {
+        if ($script:activeChildProc -eq $p) { $script:activeChildProc = $null }
+        try { $p.Dispose() } catch { }
+    }
 }
 function New-Form([string]$title, [int]$w, [int]$h) {
     $f = New-Object System.Windows.Forms.Form
@@ -33,6 +55,11 @@ function New-Form([string]$title, [int]$w, [int]$h) {
     # Opening minimized and restoring once shown makes the form visible.
     $f.Add_Load({ $this.WindowState = 'Minimized' })
     $f.Add_Shown({ $this.WindowState = 'Normal'; $this.Activate(); $this.TopMost = $false })
+    $f.Add_FormClosing({
+        if ($null -ne $script:activeChildProc) {
+            try { if (-not $script:activeChildProc.HasExited) { $script:activeChildProc.Kill() } } catch { }
+        }
+    })
     return $f
 }
 function New-Button([string]$text, [int]$x, [int]$y, [int]$w = 110) {
@@ -183,9 +210,9 @@ function Show-Diagnose {
 
 # --- Custom words --------------------------------------------------------------------------------------------------
 function Show-Vocabulary {
-    $form = New-Form 'Confab - Custom words' 620 568
+    $form = New-Form 'Confab - Custom words' 620 656
     $intro = New-Object System.Windows.Forms.Label
-    $intro.Text = 'Improve dictation for project names, people, tools or jargon. Saved changes apply on your next dictation.'
+    $intro.Text = 'Improve dictation and read-aloud pronunciation for project names, people, tools or jargon. Saved changes apply right away.'
     $intro.Location = New-Object System.Drawing.Point(16, 12); $intro.Size = New-Object System.Drawing.Size(588, 32)
     $form.Controls.Add($intro)
 
@@ -210,34 +237,52 @@ function Show-Vocabulary {
     $txtTerms = New-Object System.Windows.Forms.TextBox
     $txtTerms.Multiline = $true; $txtTerms.ScrollBars = 'Vertical'; $txtTerms.AcceptsReturn = $true
     $txtTerms.Font = New-Object System.Drawing.Font('Consolas', 9.5)
-    $txtTerms.Location = New-Object System.Drawing.Point(16, 128); $txtTerms.Size = New-Object System.Drawing.Size(588, 148)
+    $txtTerms.Location = New-Object System.Drawing.Point(16, 128); $txtTerms.Size = New-Object System.Drawing.Size(588, 108)
     $form.Controls.Add($txtTerms)
 
     $lblRep = New-Object System.Windows.Forms.Label
     $lblRep.Text = 'Always fix recurring mishearings (one per line: wrong -> right, or a, b -> right):'
     $lblRep.Font = $bold
-    $lblRep.Location = New-Object System.Drawing.Point(16, 288); $lblRep.Size = New-Object System.Drawing.Size(588, 20)
+    $lblRep.Location = New-Object System.Drawing.Point(16, 246); $lblRep.Size = New-Object System.Drawing.Size(588, 20)
     $form.Controls.Add($lblRep)
 
     $lblRepHint = New-Object System.Windows.Forms.Label
     $lblRepHint.Text = 'Use this for names or jargon that still transcribe wrong after boosting (e.g. cube vert, q bert -> KubeVirt).'
     $lblRepHint.ForeColor = [System.Drawing.Color]::DimGray
-    $lblRepHint.Location = New-Object System.Drawing.Point(16, 309); $lblRepHint.Size = New-Object System.Drawing.Size(588, 20)
+    $lblRepHint.Location = New-Object System.Drawing.Point(16, 267); $lblRepHint.Size = New-Object System.Drawing.Size(588, 20)
     $form.Controls.Add($lblRepHint)
 
     $txtRep = New-Object System.Windows.Forms.TextBox
     $txtRep.Multiline = $true; $txtRep.ScrollBars = 'Vertical'; $txtRep.AcceptsReturn = $true
     $txtRep.Font = New-Object System.Drawing.Font('Consolas', 9.5)
-    $txtRep.Location = New-Object System.Drawing.Point(16, 333); $txtRep.Size = New-Object System.Drawing.Size(588, 146)
+    $txtRep.Location = New-Object System.Drawing.Point(16, 291); $txtRep.Size = New-Object System.Drawing.Size(588, 108)
     $form.Controls.Add($txtRep)
 
+    $lblPron = New-Object System.Windows.Forms.Label
+    $lblPron.Text = 'Read-aloud pronunciations (one per line: written -> how to say it):'
+    $lblPron.Font = $bold
+    $lblPron.Location = New-Object System.Drawing.Point(16, 410); $lblPron.Size = New-Object System.Drawing.Size(588, 20)
+    $form.Controls.Add($lblPron)
+
+    $lblPronHint = New-Object System.Windows.Forms.Label
+    $lblPronHint.Text = 'Customises how talk-back speaks terms aloud (e.g. kubectl -> cube control, nginx -> engine X).'
+    $lblPronHint.ForeColor = [System.Drawing.Color]::DimGray
+    $lblPronHint.Location = New-Object System.Drawing.Point(16, 431); $lblPronHint.Size = New-Object System.Drawing.Size(588, 20)
+    $form.Controls.Add($lblPronHint)
+
+    $txtPron = New-Object System.Windows.Forms.TextBox
+    $txtPron.Multiline = $true; $txtPron.ScrollBars = 'Vertical'; $txtPron.AcceptsReturn = $true
+    $txtPron.Font = New-Object System.Drawing.Font('Consolas', 9.5)
+    $txtPron.Location = New-Object System.Drawing.Point(16, 455); $txtPron.Size = New-Object System.Drawing.Size(588, 108)
+    $form.Controls.Add($txtPron)
+
     $status = New-Object System.Windows.Forms.Label
-    $status.Location = New-Object System.Drawing.Point(16, 488); $status.Size = New-Object System.Drawing.Size(588, 22)
+    $status.Location = New-Object System.Drawing.Point(16, 574); $status.Size = New-Object System.Drawing.Size(588, 22)
     $status.ForeColor = [System.Drawing.Color]::Firebrick
     $form.Controls.Add($status)
 
-    $save = New-Button 'Save' 386 520 104; $form.Controls.Add($save)
-    $cancel = New-Button 'Cancel' 500 520 104; $cancel.DialogResult = 'Cancel'; $form.Controls.Add($cancel); $form.CancelButton = $cancel
+    $save = New-Button 'Save' 386 606 104; $form.Controls.Add($save)
+    $cancel = New-Button 'Cancel' 500 606 104; $cancel.DialogResult = 'Cancel'; $form.Controls.Add($cancel); $form.CancelButton = $cancel
 
     $syncEnabled = {
         $on = $chkEnabled.Checked
@@ -267,6 +312,13 @@ function Show-Vocabulary {
                 $lines += ((@($entry.Value) -join ', ') + ' -> ' + $entry.Key)
             }
             $txtRep.Text = ($lines -join "`r`n")
+        }
+        if ($data.pronunciations) {
+            $pronLines = @()
+            foreach ($prop in $data.pronunciations.PSObject.Properties) {
+                $pronLines += ([string]$prop.Name + ' -> ' + [string]$prop.Value)
+            }
+            $txtPron.Text = ($pronLines -join "`r`n")
         }
     } catch {
         $status.Text = 'Could not load current vocabulary: ' + $_.Exception.Message
@@ -299,11 +351,25 @@ function Show-Vocabulary {
             }
             foreach ($left in $aliases) { $replacements[$left] = $right }
         }
+        $pronunciations = [ordered]@{}
+        $pronLineNum = 0
+        foreach ($line in ($txtPron.Text -split "`r?`n")) {
+            $pronLineNum++
+            $s = $line.Trim()
+            if (-not $s) { continue }
+            $parts = $s -split '\s*(?:->|=>|=)\s*', 2
+            if ($parts.Count -ne 2 -or -not $parts[0].Trim() -or -not $parts[1].Trim()) {
+                $status.Text = "Line $pronLineNum in pronunciations must use: written -> spoken"
+                return
+            }
+            $pronunciations[$parts[0].Trim()] = $parts[1].Trim()
+        }
         $payload = [ordered]@{
             enabled = [bool]$chkEnabled.Checked
             builtins = [bool]$chkBuiltins.Checked
             terms = @($terms)
             replacements = $replacements
+            pronunciations = $pronunciations
         }
         $tmp = Join-Path $env:TEMP ('confab-vocab-' + $PID + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.json')
         try {

@@ -189,7 +189,7 @@ test('the app icon has every size Windows asks for and is used by the tray, Star
  assert.match(read('src/pc/windows-tray-native.cjs'),/loadImage\(null,ICON_FILE,1,size,size,0x10\)[\s\S]*return \[fn\.load\(null,32516\),false\]/,'tray: the app icon, or the stock icon if it cannot load');
  assert.match(read('scripts/install-resident.ps1'),/\$link\.IconLocation = \$icon \+ ',0'/,'Start menu shortcut');
  const setup=read('scripts/setup.ps1');
- assert.match(setup,/'assets\\runtime\.json', 'assets\\app\.ico'\)/,'copied with the app');
+ assert.match(setup,/'assets\\runtime\.json', 'assets\\app\.ico'(?:, 'assets\\english-words\.txt\.gz')?\)/,'copied with the app');
  assert.match(setup,/Copy-Item -LiteralPath \(Join-Path \$source 'assets\\app\.ico'\) -Destination \$newUninstaller/,'kept beside the uninstaller');
  assert.match(setup,/@\('DisplayIcon', \(Join-Path \$uninstaller 'app\.ico'\)\)/,'Settings > Apps entry');
  assert.match(read('src/ui/dialogs.ps1'),/\$f\.Icon = New-Object System\.Drawing\.Icon \$iconFile/,'tray windows');
