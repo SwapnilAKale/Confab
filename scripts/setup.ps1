@@ -5,6 +5,16 @@
 param([string]$Agents = 'ask')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# setup.cmd run from a PowerShell 7 window starts Windows PowerShell with PowerShell 7's module folders, and then
+# commands such as Get-FileHash cannot be loaded. Put Windows PowerShell's own module folder first and drop
+# PowerShell 7's folders.
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    $ownModules = Join-Path $PSHOME 'Modules'
+    $moduleDirs = @($env:PSModulePath -split ';' | Where-Object {
+        $_ -and $_.TrimEnd('\') -ne $ownModules -and $_ -notmatch '(^|\\)PowerShell(\\|$)'
+    })
+    $env:PSModulePath = (@($ownModules) + $moduleDirs) -join ';'
+}
 $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $base = Join-Path $env:LOCALAPPDATA 'Confab'
 $app = Join-Path $base 'app'

@@ -12,6 +12,16 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# Started from PowerShell 7 (a PowerShell 7 window, or GitHub Actions), Windows PowerShell inherits PowerShell 7's
+# module folders and then cannot load commands such as Get-FileHash. Put Windows PowerShell's own module folder first
+# and drop PowerShell 7's folders. setup.ps1, which this script runs, inherits the cleaned list.
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    $ownModules = Join-Path $PSHOME 'Modules'
+    $moduleDirs = @($env:PSModulePath -split ';' | Where-Object {
+        $_ -and $_.TrimEnd('\') -ne $ownModules -and $_ -notmatch '(^|\\)PowerShell(\\|$)'
+    })
+    $env:PSModulePath = (@($ownModules) + $moduleDirs) -join ';'
+}
 
 $log = Join-Path $env:TEMP 'confab-update.log'
 try { Start-Transcript -LiteralPath $log -Force | Out-Null } catch { }

@@ -12,6 +12,7 @@ What changed in each version of Confab, newest first. The layout follows [Keep a
 - Long replies containing non-English characters or symbols no longer arrive with garbled characters.
 - If the voice preview in the **Voice** window fails, Confab now says so in a notification instead of doing nothing.
 - If the status badge cannot be created, the reason is written to Confab's error output instead of being ignored. Confab carries on without the badge, as before.
+- Setup run from a PowerShell 7 window, and updates of a Confab started from one, no longer fail with "`Get-FileHash` is not recognized".
 
 ### Changed
 

@@ -289,6 +289,86 @@ test(
   }
 );
 
+// Windows PowerShell started from PowerShell 7 (a PowerShell 7 window, GitHub Actions) inherits PowerShell 7's module
+// folders first in PSModulePath. Their Microsoft.PowerShell.Utility cannot load in Windows PowerShell, so Get-FileHash
+// goes missing ("not recognized"). This builds such a folder: like the real one, its manifest reads fine but the
+// library it loads does not (here it is not a library at all). `where` is the install layout: the normal one, or the
+// Microsoft Store one, whose folder is not named "PowerShell".
+// On GitHub the tests run inside PowerShell 7, so the update.ps1 tests above also cover the real module folders.
+const PS7_LAYOUTS = {
+  installed: ['PowerShell', '7', 'Modules'],
+  store: ['WindowsApps', 'Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe', 'Modules']
+};
+function powershell7ModulePath(dir, where = PS7_LAYOUTS.installed) {
+  const modules = path.join(dir, ...where);
+  const utility = path.join(modules, 'Microsoft.PowerShell.Utility');
+  fs.mkdirSync(utility, { recursive: true });
+  fs.writeFileSync(
+    path.join(utility, 'Microsoft.PowerShell.Utility.psd1'),
+    [
+      '@{',
+      "  GUID = '1DA87E53-152B-403E-98DC-74D7B4D63D59'",
+      "  ModuleVersion = '7.0.0.0'",
+      "  CompatiblePSEditions = @('Core')",
+      "  PowerShellVersion = '3.0'",
+      "  NestedModules = @('Microsoft.PowerShell.Commands.Utility.dll')",
+      "  CmdletsToExport = @('Get-FileHash')",
+      '}'
+    ].join('\r\n')
+  );
+  fs.writeFileSync(path.join(utility, 'Microsoft.PowerShell.Commands.Utility.dll'), 'not a real assembly');
+  return modules + ';' + (process.env.PSModulePath || '');
+}
+const hashCommand = file => `(Get-FileHash -LiteralPath '${file}' -Algorithm SHA256).Hash`;
+
+test('the stand-in PowerShell 7 module folder does break Get-FileHash in Windows PowerShell', { skip: !WIN }, t => {
+  const dir = scratch('ps7-control');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [layout, where] of Object.entries(PS7_LAYOUTS)) {
+    const r = spawnSync(PS, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', hashCommand(UPDATE_PS1)], {
+      encoding: 'utf8',
+      windowsHide: true,
+      env: { ...process.env, PSModulePath: powershell7ModulePath(dir, where) }
+    });
+    assert.notEqual(r.status, 0, layout + ': without a fix, Get-FileHash must fail here\n' + r.stdout + r.stderr);
+    assert.match(r.stdout + r.stderr, /Get-FileHash/, layout + '\n' + r.stdout + r.stderr);
+  }
+});
+
+test('update.ps1 and setup.ps1 fix the module folders before their first Get-FileHash', { skip: !WIN }, t => {
+  const dir = scratch('ps7-block');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [layout, where] of Object.entries(PS7_LAYOUTS))
+    for (const name of ['update.ps1', 'setup.ps1']) {
+      const text = fs.readFileSync(path.join(ROOT, 'scripts', name), 'utf8');
+      const start = text.indexOf("if ($PSVersionTable.PSEdition -ne 'Core') {");
+      assert.ok(start > 0, name + ' has the module-folder clean-up');
+      const end = text.indexOf('\n}', start) + 2;
+      assert.ok(
+        end > start && end < text.indexOf('Get-FileHash -LiteralPath'),
+        name + ': the clean-up comes before Get-FileHash'
+      );
+      // Run only that block (setup.ps1 itself is never run by the tests), then the command it protects.
+      const r = spawnSync(
+        PS,
+        [
+          '-NoLogo',
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          text.slice(start, end) + '\r\n' + hashCommand(UPDATE_PS1)
+        ],
+        {
+          encoding: 'utf8',
+          windowsHide: true,
+          env: { ...process.env, PSModulePath: powershell7ModulePath(dir, where) }
+        }
+      );
+      assert.equal(r.status, 0, name + ' (' + layout + ')\n' + r.stdout + r.stderr);
+      assert.match(r.stdout.trim(), /^[A-F0-9]{64}$/, name + ' (' + layout + ')\n' + r.stdout + r.stderr);
+    }
+});
+
 // Fake update.ps1 that records every argument it is given (bound or not) as JSON.
 function fakeUpdater(dir, marker) {
   fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
