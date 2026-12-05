@@ -2,7 +2,7 @@
 
 What changed in each version of Confab, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the dates of each release's commit.
 
-## [Unreleased]
+## [0.10.2] - 2026-12-05
 
 ### Fixed
 
