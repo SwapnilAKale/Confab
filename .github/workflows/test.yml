@@ -1,0 +1,41 @@
+# Runs the test suite (npm test) on Windows, the only system Confab supports:
+#   - on every push to main and on pull requests, so a failure shows up long before a release;
+#   - on demand (Actions tab -> Tests -> Run workflow);
+#   - before a release: release.yml calls this workflow and publishes only if it passes.
+# Some tests use the real speech models, so they are downloaded with the same script setup uses and kept in the
+# Actions cache until assets/live-models.json changes.
+name: Tests
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Check formatting
+        run: npm run format:check
+      - name: Restore speech models from the cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            assets/models
+            assets/models-verified.json
+          key: speech-models-${{ hashFiles('assets/live-models.json') }}
+      - name: Download speech models that are missing
+        run: node scripts/models.cjs fetch
+      - name: Run tests
+        run: npm test

@@ -4,6 +4,7 @@
 param(
     [Parameter(Mandatory)][string]$DownloadUrl,
     [Parameter(Mandatory)][string]$Version,
+    [string]$ReleasesPrefix = '',
     [string]$Sha256 = '',
     [long]$Size = 0,
     [int]$CallerPid = 0,
@@ -50,11 +51,16 @@ function Show-Failure([string]$reason) {
 
 try {
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid release version: $Version" }
-    $allowedPrefix = 'https://github.com/SwapnilAKale/Confab/releases/'
+    # The caller (resident.cjs) passes the releases root of the repository named in package.json.
+    if ($ReleasesPrefix -cnotmatch '^https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+/releases/$') { throw "Refused update without a valid GitHub Releases prefix: $ReleasesPrefix" }
+    $allowedPrefix = $ReleasesPrefix
     $isLocalTest = ($env:CONFAB_ALLOW_LOCAL_UPDATE -eq '1') -and $DownloadUrl.StartsWith('http://127.0.0.1:')
     if (-not ($DownloadUrl.StartsWith($allowedPrefix) -or $isLocalTest) -or $DownloadUrl -match '[\s"''<>]') {
         throw "Refused download URL outside GitHub Releases: $DownloadUrl"
     }
+    # The archive is installed only if it matches the release's SHA-256, so an update without one is refused
+    # before anything is downloaded.
+    if ($Sha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Refused update without a valid SHA-256 to verify the download.' }
 
     $system32 = Join-Path $env:SystemRoot 'System32'
     $curl = Join-Path $system32 'curl.exe'
@@ -74,12 +80,9 @@ try {
     if ($Size -gt 0 -and $actualSize -ne $Size) {
         throw "Downloaded archive size mismatch (got $actualSize bytes, expected $Size)."
     }
-    if ($Sha256) {
-        if ($Sha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Invalid expected SHA-256.' }
-        $actualHash = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLower()
-        if ($actualHash -ne $Sha256.ToLower()) {
-            throw "Downloaded archive SHA-256 mismatch (got $actualHash, expected $($Sha256.ToLower()))."
-        }
+    $actualHash = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLower()
+    if ($actualHash -ne $Sha256.ToLower()) {
+        throw "Downloaded archive SHA-256 mismatch (got $actualHash, expected $($Sha256.ToLower()))."
     }
 
     Move-Item -LiteralPath $part -Destination $zip -Force
@@ -136,7 +139,7 @@ try {
             try {
                 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
                 Start-Process -FilePath $ps -ArgumentList @('-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File',$starter) -WindowStyle Hidden | Out-Null
-            } catch { }
+            } catch { Write-Host ("Could not restart the previous Confab: " + $_.Exception.Message) }
         }
     }
     Show-Failure $reason

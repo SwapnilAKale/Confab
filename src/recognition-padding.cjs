@@ -6,7 +6,7 @@
 // margins (0.20 s leading, 0.25 s trailing), while clips with little or no edge silence (e.g.
 // speaking immediately or stopping right after the last syllable) are padded up to those margins.
 const SAMPLE_RATE = 16000;
-const LEADING_SECONDS = 0.20;
+const LEADING_SECONDS = 0.2;
 const TRAILING_SECONDS = 0.35;
 const MAX_SECONDS = 8;
 const FRAME_SAMPLES = 320; // 20 ms at 16 kHz
@@ -14,10 +14,11 @@ const MIN_CORE_AFTER_ONSET = 1600; // 100 ms floor so speech core is never colla
 
 function policy(env = process.env) {
   return {
-    enabled: (env.CONFAB_ASR || 'tdt-v2') === 'tdt-v2'
-      && env.VOICE_MANUAL_ROUTING === '1'
-      && env.CONFAB_COMPARE !== '1'
-      && env.VOICE_SHORT_PHRASE_PADDING !== '0',
+    enabled:
+      (env.CONFAB_ASR || 'tdt-v2') === 'tdt-v2' &&
+      env.VOICE_MANUAL_ROUTING === '1' &&
+      env.CONFAB_COMPARE !== '1' &&
+      env.VOICE_SHORT_PHRASE_PADDING !== '0',
     leadingSeconds: LEADING_SECONDS,
     trailingSeconds: TRAILING_SECONDS,
     maxSeconds: MAX_SECONDS
@@ -26,7 +27,14 @@ function policy(env = process.env) {
 
 function prepare(samples, { env = process.env, preview = false, timing } = {}) {
   const settings = policy(env);
-  if (!settings.enabled || preview || timing?.overlapSeconds > 0 || timing?.reason === 'length-limit' || !samples.length || samples.length > MAX_SECONDS * SAMPLE_RATE) {
+  if (
+    !settings.enabled ||
+    preview ||
+    timing?.overlapSeconds > 0 ||
+    timing?.reason === 'length-limit' ||
+    !samples.length ||
+    samples.length > MAX_SECONDS * SAMPLE_RATE
+  ) {
     return { samples };
   }
 
@@ -39,7 +47,10 @@ function prepare(samples, { env = process.env, preview = false, timing } = {}) {
 
   let onsetSamples = null;
   if (timing?.parts?.length && Number.isFinite(timing.start) && Number.isFinite(timing.parts[0].nativeStart)) {
-    onsetSamples = Math.max(0, Math.min(samples.length, Math.round((timing.parts[0].nativeStart - timing.start) * SAMPLE_RATE)));
+    onsetSamples = Math.max(
+      0,
+      Math.min(samples.length, Math.round((timing.parts[0].nativeStart - timing.start) * SAMPLE_RATE))
+    );
     if (onsetSamples > targetLead) {
       leadingTrimSamples = Math.min(samples.length - 1, onsetSamples - targetLead);
       leadingSamples = 0;
@@ -74,7 +85,10 @@ function prepare(samples, { env = process.env, preview = false, timing } = {}) {
         }
         lastActive = from;
       }
-      const minEnd = Math.min(samples.length, (onsetSamples !== null ? onsetSamples : leadingTrimSamples) + MIN_CORE_AFTER_ONSET);
+      const minEnd = Math.min(
+        samples.length,
+        (onsetSamples !== null ? onsetSamples : leadingTrimSamples) + MIN_CORE_AFTER_ONSET
+      );
       lastActive = Math.max(lastActive, minEnd);
       const trailingQuiet = samples.length - lastActive;
       if (trailingQuiet > targetTrail) {
@@ -87,9 +101,8 @@ function prepare(samples, { env = process.env, preview = false, timing } = {}) {
     }
   }
 
-  const core = leadingTrimSamples > 0 || endIdx < samples.length
-    ? samples.subarray(leadingTrimSamples, endIdx)
-    : samples;
+  const core =
+    leadingTrimSamples > 0 || endIdx < samples.length ? samples.subarray(leadingTrimSamples, endIdx) : samples;
   const padded = new Float32Array(leadingSamples + core.length + trailingSamples);
   padded.set(core, leadingSamples);
 
@@ -118,7 +131,9 @@ function align(result, padding) {
   return {
     ...result,
     timestamps: result.timestamps?.map(clamp),
-    durations: result.durations?.map((duration, i) => clamp(result.timestamps?.[i] + duration) - clamp(result.timestamps?.[i]))
+    durations: result.durations?.map(
+      (duration, i) => clamp(result.timestamps?.[i] + duration) - clamp(result.timestamps?.[i])
+    )
   };
 }
 

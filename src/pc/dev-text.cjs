@@ -19,7 +19,12 @@ function resolveLexiconPath(lexiconPath, modelRoot) {
   if (lexiconPath) {
     const resolved = path.resolve(lexiconPath);
     if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
-      for (const rel of ['english-words.txt.gz', 'english-words.txt', 'lexicon-us-en.txt', path.join('kokoro-multi-lang-v1_0', 'lexicon-us-en.txt')]) {
+      for (const rel of [
+        'english-words.txt.gz',
+        'english-words.txt',
+        'lexicon-us-en.txt',
+        path.join('kokoro-multi-lang-v1_0', 'lexicon-us-en.txt')
+      ]) {
         const candidate = path.join(resolved, rel);
         if (fs.existsSync(candidate)) return candidate;
       }
@@ -34,7 +39,7 @@ function resolveLexiconPath(lexiconPath, modelRoot) {
   return DEFAULT_LEXICON_PATH;
 }
 
-function loadLexicon(lexiconPathOrDir, {modelRoot} = {}) {
+function loadLexicon(lexiconPathOrDir, { modelRoot } = {}) {
   const filePath = resolveLexiconPath(lexiconPathOrDir, modelRoot);
   if (lexiconCache.has(filePath)) return lexiconCache.get(filePath);
 
@@ -46,7 +51,9 @@ function loadLexicon(lexiconPathOrDir, {modelRoot} = {}) {
 
   if (fs.existsSync(filePath)) {
     const bytes = fs.readFileSync(filePath);
-    const raw = (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b ? zlib.gunzipSync(bytes) : bytes).toString('utf8');
+    const raw = (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b ? zlib.gunzipSync(bytes) : bytes).toString(
+      'utf8'
+    );
     let start = 0;
     for (let i = 0; i <= raw.length; i++) {
       if (i === raw.length || raw.charCodeAt(i) === 10) {
@@ -70,7 +77,7 @@ function loadLexicon(lexiconPathOrDir, {modelRoot} = {}) {
     }
   }
 
-  const lex = {gold, goldAny, silver, silverAny, espeak};
+  const lex = { gold, goldAny, silver, silverAny, espeak };
   lexiconCache.set(filePath, lex);
   return lex;
 }
@@ -98,7 +105,7 @@ function isRegularDerivation(lower, lex) {
     [/ness$/, ['']],
     [/ment$/, ['']],
     [/tion$/, ['te', 't']],
-    [/ity$/, ['', 'e']],
+    [/ity$/, ['', 'e']]
   ];
   for (const [re, endings] of rules) {
     if (!re.test(lower)) continue;
@@ -188,7 +195,7 @@ function segmentWord(rawWord, lex) {
         tierCost = len === 2 ? 260 : 200;
       } else if (len >= 2 && len <= 4 && isAcronymPiece(sub, lex)) {
         // Non-lexicon acronym piece attached to a real word (e.g. onnx+runtime, fast+http, lib+uv, python+utf, es+build).
-        tierCost = (sub.match(/[aeiou]/g) || []).length === 0 ? 220 : (len === 2 ? 260 : 240);
+        tierCost = (sub.match(/[aeiou]/g) || []).length === 0 ? 220 : len === 2 ? 260 : 240;
       }
       if (tierCost >= INF) continue;
       const capped = Math.min(len, 8);
@@ -268,14 +275,14 @@ function renderAlphaPiece(piece, lex, opts = {}) {
   if (!inAnyLexicon(lower, lex)) {
     const segs = segmentWord(piece, lex);
     if (segs) {
-      return segs.map(seg => renderLeafPiece(seg, lex, {fromSplit: true})).join(' ');
+      return segs.map(seg => renderLeafPiece(seg, lex, { fromSplit: true })).join(' ');
     }
   }
 
   return renderLeafPiece(piece, lex, opts);
 }
 
-function renderLeafPiece(piece, lex, {fromSplit = false} = {}) {
+function renderLeafPiece(piece, lex, { fromSplit = false } = {}) {
   if (!/^[A-Za-z]+$/.test(piece)) return piece;
   if (piece.length === 1) return piece;
   const lower = piece.toLowerCase();
@@ -294,21 +301,31 @@ function renderLeafPiece(piece, lex, {fromSplit = false} = {}) {
 }
 
 // Known standard prose abbreviations and patterns that must not be treated as dotted identifiers.
-const SKIP_TOKEN_RE = /^(?:[A-Za-z]\.(?:[A-Za-z]\.)+|Dr\.|Mr\.|Mrs\.|Ms\.|St\.|e\.g\.|i\.e\.|vs\.|etc\.|approx\.|avg\.|no\.|a\.m\.|p\.m\.)$/i;
+const SKIP_TOKEN_RE =
+  /^(?:[A-Za-z]\.(?:[A-Za-z]\.)+|Dr\.|Mr\.|Mrs\.|Ms\.|St\.|e\.g\.|i\.e\.|vs\.|etc\.|approx\.|avg\.|no\.|a\.m\.|p\.m\.)$/i;
 const DATE_RE = /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$|^\d{1,2}[-/.]\d{1,2}[-/.](?:\d{4}|\d{2})$/;
-const NUM_OR_RANGE_RE = /^[+-]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[-–]\d[\d,]*(?:\.\d+)?)?(?:%|st|nd|rd|th|x|s|pm|am|kg|kgs|g|mg|lb|lbs|oz|km|m|cm|mm|mi|ft|ml|mL|l|L|kcal|cal|h|hr|hrs|min|mins|sec|secs|ms|bpm|rpm|mph|kph|mbps|gb|mb|kb|tb|cc)?$/i;
+const NUM_OR_RANGE_RE =
+  /^[+-]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[-–]\d[\d,]*(?:\.\d+)?)?(?:%|st|nd|rd|th|x|s|pm|am|kg|kgs|g|mg|lb|lbs|oz|km|m|cm|mm|mi|ft|ml|mL|l|L|kcal|cal|h|hr|hrs|min|mins|sec|secs|ms|bpm|rpm|mph|kph|mbps|gb|mb|kb|tb|cc)?$/i;
 const TIME_RE = /^\d{1,3}:\d{2}(?::\d{2})?(?:[ap]\.?m\.?)?$/i;
 const MONEY_RE = /^(?:US)?[$£€₹¥₩]/;
 const FRACTION_OR_RATE_RE = /^\d+\/\d+(?:st|nd|rd|th)?$/i;
-const UNIT_RATE_RE = /^(?:km|mi|m|cm|mm|g|mg|kg|lb|lbs|ml|l|kcal|cal|reps?|sets?|sessions?|servings?)\/(?:h|hr|hour|min|s|sec|kg|lb|lbs|km|mi|day|d|wk|week|mo|month|yr|year)$/i;
+const UNIT_RATE_RE =
+  /^(?:km|mi|m|cm|mm|g|mg|kg|lb|lbs|ml|l|kcal|cal|reps?|sets?|sessions?|servings?)\/(?:h|hr|hour|min|s|sec|kg|lb|lbs|km|mi|day|d|wk|week|mo|month|yr|year)$/i;
 const SEMVER_RE = /^(v)?(\d+(?:\.\d+){2,})(?:-([A-Za-z0-9.]+))?$/;
 const SETS_REPS_RE = /^\d+[x×]\d+(?:[a-z²³]+)?$/i;
 
 function isIdentifierToken(core) {
   if (!core || core.length < 2) return false;
-  if (SKIP_TOKEN_RE.test(core) || DATE_RE.test(core) || NUM_OR_RANGE_RE.test(core) ||
-      TIME_RE.test(core) || MONEY_RE.test(core) || FRACTION_OR_RATE_RE.test(core) ||
-      UNIT_RATE_RE.test(core) || SETS_REPS_RE.test(core)) {
+  if (
+    SKIP_TOKEN_RE.test(core) ||
+    DATE_RE.test(core) ||
+    NUM_OR_RANGE_RE.test(core) ||
+    TIME_RE.test(core) ||
+    MONEY_RE.test(core) ||
+    FRACTION_OR_RATE_RE.test(core) ||
+    UNIT_RATE_RE.test(core) ||
+    SETS_REPS_RE.test(core)
+  ) {
     return false;
   }
   if (/^--[A-Za-z]/.test(core)) return true; // CLI long flag (--no-cache, --max-workers=4)
@@ -330,9 +347,14 @@ function normalizeIdentifierToken(core, lex) {
     const [, vPrefix, nums, pre] = semver;
     const head = (vPrefix ? 'v' : '') + nums; // leave numeric expansion to spoken-normalizer.cjs
     if (!pre) return head;
-    const preSpoken = pre.split('.').map(part =>
-      splitIdentifierAtom(part).map(p => renderAlphaPiece(p, lex)).join(' ')
-    ).join(' dot ');
+    const preSpoken = pre
+      .split('.')
+      .map(part =>
+        splitIdentifierAtom(part)
+          .map(p => renderAlphaPiece(p, lex))
+          .join(' ')
+      )
+      .join(' dot ');
     return head + ' ' + preSpoken;
   }
 
@@ -379,7 +401,12 @@ function normalizeIdentifierToken(core, lex) {
     // Merge single leading letter + ALL-CAPS acronym (e.g. gRPC -> G-R-P-C) so it reads as one acronym.
     const merged = [];
     for (let i = 0; i < atoms.length; i++) {
-      if (/^[A-Z]$/.test(atoms[i]) && i + 1 < atoms.length && /^[A-Z]{2,}$/.test(atoms[i + 1]) && isAcronymPiece(atoms[i + 1], lex)) {
+      if (
+        /^[A-Z]$/.test(atoms[i]) &&
+        i + 1 < atoms.length &&
+        /^[A-Z]{2,}$/.test(atoms[i + 1]) &&
+        isAcronymPiece(atoms[i + 1], lex)
+      ) {
         merged.push(atoms[i] + atoms[i + 1]);
         i++;
       } else {
@@ -393,17 +420,18 @@ function normalizeIdentifierToken(core, lex) {
         // Single letter split off a digit or camelCase (e.g. x64 -> X 64, V2 -> V 2)
         out.push(atom.toUpperCase());
       } else {
-        out.push(renderAlphaPiece(atom, lex, {fromSplit: wasSplit}));
+        out.push(renderAlphaPiece(atom, lex, { fromSplit: wasSplit }));
       }
     }
   }
   return out.join(' ');
 }
 
-const UNIT_OR_MERIDIEM_AFTER_NUM_RE = /^(?:[ap]\.?m\.?|kg|kgs|g|mg|lb|lbs|oz|km|m|cm|mm|mi|ft|ml|mL|l|L|kcal|cal|h|hr|hrs|min|mins|sec|secs|s|ms|bpm|rpm|mph|kph|mbps|gb|mb|kb|tb|cc)$/i;
+const UNIT_OR_MERIDIEM_AFTER_NUM_RE =
+  /^(?:[ap]\.?m\.?|kg|kgs|g|mg|lb|lbs|oz|km|m|cm|mm|mi|ft|ml|mL|l|L|kcal|cal|h|hr|hrs|min|mins|sec|secs|s|ms|bpm|rpm|mph|kph|mbps|gb|mb|kb|tb|cc)$/i;
 
-function normalizeDevText(input, {lexicon, lexiconPath, modelRoot} = {}) {
-  const lex = lexicon || loadLexicon(lexiconPath, {modelRoot});
+function normalizeDevText(input, { lexicon, lexiconPath, modelRoot } = {}) {
+  const lex = lexicon || loadLexicon(lexiconPath, { modelRoot });
   const str = String(input);
   // Process whitespace-delimited tokens, preserving surrounding punctuation and spacing.
   return str.replace(/\S+/g, (token, offset) => {
@@ -442,5 +470,5 @@ module.exports = {
   segmentWord,
   isAcronymPiece,
   splitIdentifierAtom,
-  normalizeDevText,
+  normalizeDevText
 };

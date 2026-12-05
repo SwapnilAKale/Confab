@@ -19,11 +19,16 @@
     "start": "node src/pc/resident.cjs .",
     "test": "node scripts/run-tests.cjs",
     "hooks": "node scripts/agent-hooks.cjs",
+    "format": "prettier --write \"{src,scripts,test}/**/*.cjs\"",
+    "format:check": "prettier --check \"{src,scripts,test}/**/*.cjs\"",
     "install-resident": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-resident.ps1",
     "uninstall-resident": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-resident.ps1 -Uninstall"
   },
   "dependencies": {
     "koffi": "3.2.1",
     "sherpa-onnx-node": "1.13.7"
+  },
+  "devDependencies": {
+    "prettier": "3.10.2"
   }
 }

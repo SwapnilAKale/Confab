@@ -44,6 +44,8 @@ If you start setup from a terminal inside another app (for example a coding agen
 
 After setup you can delete the downloaded folder. Running setup again is safe: it repairs or updates the installation and never duplicates anything. When a newer release is published on GitHub, Confab notifies you once and highlights **Updates (v… available) → Restart to update (v…)** in the tray menu; click it to download, verify and install the update in place and restart Confab automatically while keeping your settings, speech models and connected agents. You can also click **Updates → Check for updates…** at any time.
 
+What changed in each version is listed in the [changelog](CHANGELOG.md).
+
 If setup stops partway (a lost connection, a closed window, a full disk), nothing is left half-updated. Each part (the uninstaller, Node.js, the app, its libraries) is prepared beside the installation and swapped in whole, so it is either as it was or completely new. Until setup finishes, Confab does not start; at sign-in it says that setup did not finish. Run `.\setup.cmd` again to complete it, or uninstall it: the uninstaller and its **Settings → Apps** entry are put in place first, so even an unfinished installation can be removed.
 
 A Confab icon appears in the taskbar tray. Windows may put it under the **^** arrow; you can drag it onto the taskbar.
@@ -57,6 +59,7 @@ Click into any text box, in any app, then:
 | **Ctrl+Shift+8** | **Dictate.** Press, wait for the beep and the red badge, speak, press again. The text is pasted into the box. |
 | **Ctrl+Shift+7** | **Dictate with talk-back.** The same, with a purple badge. When you send that message to a connected agent, its reply is read aloud once. |
 | **Ctrl+Shift+6** | **Voice mode** (on/off). Talk to the agent hands-free in the box you clicked into. See [Voice mode](#voice-mode). |
+| **Ctrl+Shift+0** | **Cancel / Resume.** Stops a reply that is being read, discards a recording in progress and cancels a waiting talk-back. Pressed when there is nothing to cancel, it reads the rest of the reply you stopped. |
 
 - A small badge near the pointer shows what is happening: Starting…, Dictating, Talk-back, Transcribing, Pasted.
 - If you click away while recording, the badge warns you. If the text can't be pasted into the same box, it is copied to the clipboard instead, and a notification tells you.
@@ -64,7 +67,7 @@ Click into any text box, in any app, then:
 - A dictation can last up to 10 minutes. At 10 minutes it stops by itself with three falling tones, and what you said is pasted as usual. Press the hotkey again to continue.
 - Only the opening of a reply is read: its first paragraph, up to 3 sentences. Tick **Read full reply** in the tray to hear the whole reply. Code, file paths, links and JSON are never read out.
 
-**Tray menu** (click the icon): **Read-aloud** (**Talk-back only**, **Off**, **Read full reply**, **Voice…**, **Speed**), **Shortcuts** (live hotkeys, **Pause hotkeys**, **Mute voice mode**), **Status badge near pointer**, **Custom words…**, **Connect agents…**, **Diagnose…**, **Updates** (**Restart to update**, **Check for updates…**, **Check for updates automatically**), **Restart Confab**, **Uninstall Confab…** and **Quit Confab**. After quitting, start it again from **Start → Confab**.
+**Tray menu** (click the icon): **Read-aloud** (**Talk-back only**, **Off**, **Read full reply**, **Replay last reply**, **Resume stopped reply**, **Voice…**, **Speed**), **Shortcuts** (live hotkeys, **Pause hotkeys**, **Mute voice mode**), **Status badge near pointer**, **Custom words…**, **Connect agents…**, **Diagnose…**, **Updates** (**Restart to update**, **Check for updates…**, **Check for updates automatically**), **Restart Confab**, **Uninstall Confab…** and **Quit Confab**. After quitting, start it again from **Start → Confab**.
 
 ### Voice mode
 
@@ -129,12 +132,14 @@ It works in an order that never leaves Confab half-removed:
 
 ## Settings
 
-Settings live in `%LOCALAPPDATA%\Confab\resident\settings.json`. The tray writes some of them. To edit the file, quit Confab first.
+Settings live in `%LOCALAPPDATA%\Confab\resident\settings.json`. The tray writes some of them: it changes only the setting you click and leaves the rest of the file as it is. To edit the file, quit Confab first.
+
+If Confab cannot read the file (a typing mistake, or a file cut short), it says so in a notification at start-up and uses the default settings until the file is fixed. If you change a setting in the tray before fixing it, Confab starts a new file and keeps the old one next to it as `settings.damaged.json`.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `readMode` | `"talkback"` | `"talkback"` or `"off"`. |
-| `hotkeys` | see above | `{"capture": "Ctrl+Shift+8", "talkback": "Ctrl+Shift+7", "voice": "Ctrl+Shift+6"}`. Ctrl+Shift plus a letter, number, F1–F24 or Space. `"voice": "off"` turns voice mode off. `"disarm": "Ctrl+Shift+0"` adds a Cancel key that discards a recording, cancels a waiting talk-back and stops speech. |
+| `hotkeys` | see above | `{"capture": "Ctrl+Shift+8", "talkback": "Ctrl+Shift+7", "voice": "Ctrl+Shift+6", "disarm": "Ctrl+Shift+0"}`. Ctrl+Shift plus a letter, number, F1–F24 or Space. `"voice": "off"` turns voice mode off. `"disarm"` is the Cancel / Resume key; `"disarm": "off"` turns it off. |
 | `spokenSentences`, `spokenChars` | `3`, `400` | How much of a reply is read. `0` and `0` reads the whole reply. |
 | `dateOrder` | `"dmy"` | How ambiguous dates such as 07/10/2026 are read: day first (`"dmy"`) or month first (`"mdy"`). |
 | `modelsIdleMs` | `900000` | Unload the models after this many idle milliseconds. |
@@ -143,7 +148,7 @@ Settings live in `%LOCALAPPDATA%\Confab\resident\settings.json`. The tray writes
 | `talkbackCapMs` | `7200000` | A talk-back still unused after this long is cleared (10 minutes to 24 hours). |
 | `fullReply` | `false` | Read the whole reply instead of its opening (the tray's **Read full reply**). Overrides `spokenSentences` and `spokenChars` while on. |
 | `badge` | `true` | Show the status badge near the pointer. |
-| `checkUpdates` | `true` | Check GitHub once a day for a newer release (fetches only `latest.json`; sends no personal data). Set to `false` or untick **Check for updates automatically** in the tray menu to stay offline after setup. |
+| `checkUpdates` | `true` | Check GitHub once a day for a newer release (fetches only `latest.json`; sends no personal data). An update is installed only if its download matches the SHA-256 published with the release. Set to `false` or untick **Check for updates automatically** in the tray menu to stay offline after setup. |
 | `vad` | see below | How speech is found in the recording: `{"threshold": 0.3, "preSpeechSeconds": 0.75, "minSilenceSeconds": 0.5}`. |
 | `tts` | `ljspeech`, `1.0` | Speech synthesis voice and pacing: `{"voice": "ljspeech", "speed": 1.0, "silenceScale": 0.2}`. `voice` takes `"ljspeech"` (default US English, Public Domain) or `"cori"` (UK English, Public Domain), also selectable from **Read-aloud → Voice…** in the tray; `speed` is `0.5`–`2.0`; `silenceScale` is `0.05`–`1.0`. |
 | `vocabulary` | built-in coding/AI terms on | Boosts recognition of AI, coding and agentic terms (such as Claude Code, agentic workflow, Confab, MCP, TypeScript, Supabase) in Parakeet and fixes unambiguous mishearings. Edit from the tray menu (**Custom words…**) or in `settings.json`: `{"terms": ["MyProject"], "replacements": {"my project": "MyProject"}}`. Set `"builtins": false` to use only your own list, `"boost"` (`0`–`8`, default `5`) to tune strength, or `"enabled": false` to turn it off. |

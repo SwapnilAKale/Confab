@@ -4,13 +4,29 @@
 // "speech" object in the profile's settings.json overrides them (ttsThreads, modelRoot relative to the project).
 // Pronunciation uses the Node normaliser (spoken-normalizer.cjs): no Python runs in the PC speech path, so
 // Windows application control (Smart App Control) cannot block it.
-const fs=require('node:fs'),path=require('node:path');
-const {NodeNormalizer}=require('./spoken-normalizer.cjs');
-const ttsSettings=require('../tts-settings.cjs');
-function profileSpeech(profile){if(!profile)return {};try{const value=JSON.parse(fs.readFileSync(path.join(profile,'settings.json'),'utf8')).speech;return value&&typeof value==='object'&&!Array.isArray(value)?value:{};}catch{return {};}}
-function makeEngine(root,{profile}={}){const speech={ttsThreads:4,...profileSpeech(profile)};if(speech.modelRoot)speech.modelRoot=path.resolve(root,speech.modelRoot);if(speech.ttsModule)speech.synthesizer=require(path.resolve(root,speech.ttsModule)).createSynthesizer(speech.ttsOptions||{});
- const profileSettings=profile?require('./profile.cjs').settings(profile):null;
- const tts=ttsSettings.resolve({...speech,...profileSettings?.tts});
- const devText=speech.devText!==false;
- return new(require('../service/native-engine.cjs').NativeSpeechEngine)({...speech,tts,vad:profileSettings?.vad,vocabulary:profileSettings?.vocabulary,normalizer:new NodeNormalizer({devText,modelRoot:speech.modelRoot}),optionalNormalizer:true});}
-module.exports={makeEngine};
+const path = require('node:path');
+const { NodeNormalizer } = require('./spoken-normalizer.cjs');
+const ttsSettings = require('../tts-settings.cjs');
+function profileSpeech(profile) {
+  if (!profile) return {};
+  const value = require('./profile.cjs').readRaw(profile).raw.speech;
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+function makeEngine(root, { profile } = {}) {
+  const speech = { ttsThreads: 4, ...profileSpeech(profile) };
+  if (speech.modelRoot) speech.modelRoot = path.resolve(root, speech.modelRoot);
+  if (speech.ttsModule)
+    speech.synthesizer = require(path.resolve(root, speech.ttsModule)).createSynthesizer(speech.ttsOptions || {});
+  const profileSettings = profile ? require('./profile.cjs').settings(profile) : null;
+  const tts = ttsSettings.resolve({ ...speech, ...profileSettings?.tts });
+  const devText = speech.devText !== false;
+  return new (require('../service/native-engine.cjs').NativeSpeechEngine)({
+    ...speech,
+    tts,
+    vad: profileSettings?.vad,
+    vocabulary: profileSettings?.vocabulary,
+    normalizer: new NodeNormalizer({ devText, modelRoot: speech.modelRoot }),
+    optionalNormalizer: true
+  });
+}
+module.exports = { makeEngine };

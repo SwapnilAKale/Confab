@@ -8,17 +8,32 @@
 // Returns whether Windows accepted it; any failure (not Windows, older Windows) is ignored.
 // The Windows functions, bound once: koffi refuses to define the same struct name twice, so a second call in one
 // process must reuse them (it used to fail and report false).
-let api=null;
-function bind(){if(api)return api;const k=require('koffi'),kernel=k.load('kernel32.dll');
- const State=k.struct('CONFAB_POWER_THROTTLING_STATE',{version:'uint32',controlMask:'uint32',stateMask:'uint32'});
- return api={size:k.sizeof(State),current:kernel.func('void* __stdcall GetCurrentProcess()'),
-  set:kernel.func('int __stdcall SetProcessInformation(void* process, int informationClass, CONFAB_POWER_THROTTLING_STATE* information, uint32 size)')};}
-function optOutOfPowerThrottling(){
- if(process.platform!=='win32')return false;
- try{
-  const {size,current,set}=bind();
-  // ProcessPowerThrottling = 4; PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1; PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 1.
-  return set(current(),4,{version:1,controlMask:1,stateMask:0},size)!==0;
- }catch{return false;}
+let api = null;
+function bind() {
+  if (api) return api;
+  const k = require('koffi'),
+    kernel = k.load('kernel32.dll');
+  const State = k.struct('CONFAB_POWER_THROTTLING_STATE', {
+    version: 'uint32',
+    controlMask: 'uint32',
+    stateMask: 'uint32'
+  });
+  return (api = {
+    size: k.sizeof(State),
+    current: kernel.func('void* __stdcall GetCurrentProcess()'),
+    set: kernel.func(
+      'int __stdcall SetProcessInformation(void* process, int informationClass, CONFAB_POWER_THROTTLING_STATE* information, uint32 size)'
+    )
+  });
 }
-module.exports={optOutOfPowerThrottling};
+function optOutOfPowerThrottling() {
+  if (process.platform !== 'win32') return false;
+  try {
+    const { size, current, set } = bind();
+    // ProcessPowerThrottling = 4; PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1; PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 1.
+    return set(current(), 4, { version: 1, controlMask: 1, stateMask: 0 }, size) !== 0;
+  } catch {
+    return false;
+  }
+}
+module.exports = { optOutOfPowerThrottling };

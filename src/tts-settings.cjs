@@ -12,7 +12,7 @@ const ENGLISH_VOICES = Object.freeze([
     group: 'US English',
     modelDir: 'vits-piper-en_US-ljspeech-high',
     modelFile: 'en_US-ljspeech-high.onnx',
-    sid: 0,
+    sid: 0
   }),
   Object.freeze({
     id: 'cori',
@@ -20,8 +20,8 @@ const ENGLISH_VOICES = Object.freeze([
     group: 'UK English',
     modelDir: 'vits-piper-en_GB-cori-high',
     modelFile: 'en_GB-cori-high.onnx',
-    sid: 0,
-  }),
+    sid: 0
+  })
 ]);
 const VOICE_SPECS = Object.freeze(Object.fromEntries(ENGLISH_VOICES.map(v => [v.id, v])));
 const VOICE_ALIASES = Object.freeze({
@@ -32,13 +32,13 @@ const VOICE_ALIASES = Object.freeze({
   'cori': 'cori',
   'cori-high': 'cori',
   'en_gb-cori-high': 'cori',
-  'vits-piper-en_gb-cori-high': 'cori',
+  'vits-piper-en_gb-cori-high': 'cori'
 });
-const VOICES = Object.freeze({ljspeech: 0, cori: 0});
-const ID_TO_VOICE = Object.freeze({0: 'ljspeech'});
+const VOICES = Object.freeze({ ljspeech: 0, cori: 0 });
+const ID_TO_VOICE = Object.freeze({ 0: 'ljspeech' });
 const SPEEDS = Object.freeze([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
-const DEFAULTS = Object.freeze({voice: 'ljspeech', sid: 0, speed: 1.0, silenceScale: 0.2});
-const RANGES = Object.freeze({sid: [0, 0], speed: [0.5, 2.0], silenceScale: [0.05, 1.0]});
+const DEFAULTS = Object.freeze({ voice: 'ljspeech', sid: 0, speed: 1.0, silenceScale: 0.2 });
+const RANGES = Object.freeze({ sid: [0, 0], speed: [0.5, 2.0], silenceScale: [0.05, 1.0] });
 const MAX_PRONUNCIATIONS = 200;
 const MAX_PRONUNCIATION_CHARS = 80;
 const ENV = 'CONFAB_TTS';
@@ -49,8 +49,16 @@ function resolvePronunciations(raw) {
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
     if (typeof k !== 'string' || typeof v !== 'string') continue;
-    const from = k.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_PRONUNCIATION_CHARS);
-    const to = v.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_PRONUNCIATION_CHARS);
+    const from = k
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, MAX_PRONUNCIATION_CHARS);
+    const to = v
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, MAX_PRONUNCIATION_CHARS);
     if (!from || !to) continue;
     out[from] = to;
     if (++count >= MAX_PRONUNCIATIONS) break;
@@ -108,8 +116,8 @@ function resolve(value) {
   const silenceScale = Math.round(clamp(v.silenceScale, RANGES.silenceScale, DEFAULTS.silenceScale) * 100) / 100;
   const pronunciations = resolvePronunciations(v.pronunciations);
   return Object.keys(pronunciations).length
-    ? {voice, sid, speed, silenceScale, pronunciations}
-    : {voice, sid, speed, silenceScale};
+    ? { voice, sid, speed, silenceScale, pronunciations }
+    : { voice, sid, speed, silenceScale };
 }
 
 function cacheKeyPrefix(value) {
@@ -119,14 +127,33 @@ function cacheKeyPrefix(value) {
 }
 
 function toEnv(value) {
-  return {[ENV]: JSON.stringify(resolve(value))};
+  return { [ENV]: JSON.stringify(resolve(value)) };
 }
 
 function fromEnv(env = process.env) {
-  try { return resolve(JSON.parse(env[ENV] || '{}')); } catch { return resolve(); }
+  try {
+    return resolve(JSON.parse(env[ENV] || '{}'));
+  } catch {
+    return resolve();
+  }
 }
 
 module.exports = {
-  VOICES, ID_TO_VOICE, ENGLISH_VOICES, VOICE_SPECS, SPEEDS, DEFAULTS, RANGES, MAX_PRONUNCIATIONS,
-  voiceSpec, voiceName, speedLabel, resolvePronunciations, applyPronunciations, resolve, cacheKeyPrefix, toEnv, fromEnv,
+  VOICES,
+  ID_TO_VOICE,
+  ENGLISH_VOICES,
+  VOICE_SPECS,
+  SPEEDS,
+  DEFAULTS,
+  RANGES,
+  MAX_PRONUNCIATIONS,
+  voiceSpec,
+  voiceName,
+  speedLabel,
+  resolvePronunciations,
+  applyPronunciations,
+  resolve,
+  cacheKeyPrefix,
+  toEnv,
+  fromEnv
 };

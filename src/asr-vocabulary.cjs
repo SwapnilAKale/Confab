@@ -35,35 +35,148 @@ const MAX_PHRASE_CHARS = 80;
 // already knows or that would collide with everyday speech.
 const DEFAULT_TERMS = Object.freeze([
   // AI models, coding agents & agentic workflow
-  'Claude', 'Claude Code', 'Anthropic', 'Codex', 'OpenAI', 'ChatGPT',
-  'Antigravity', 'Cline', 'Aider', 'OpenCode', 'Kilo Code',
-  'DeepSeek', 'Qwen', 'Ollama', 'Hugging Face', 'LoRA',
-  'LangChain', 'LangGraph', 'CrewAI', 'AutoGen',
-  'MCP', 'agentic', 'agentic workflow', 'agentic workflows',
-  'subagent', 'subagents', 'worktree', 'worktrees',
-  'system prompt', 'LLM', 'LLMs', 'RAG', 'embeddings', 'fine-tuning',
-  'context window', 'guardrails', 'orchestrator',
+  'Claude',
+  'Claude Code',
+  'Anthropic',
+  'Codex',
+  'OpenAI',
+  'ChatGPT',
+  'Antigravity',
+  'Cline',
+  'Aider',
+  'OpenCode',
+  'Kilo Code',
+  'DeepSeek',
+  'Qwen',
+  'Ollama',
+  'Hugging Face',
+  'LoRA',
+  'LangChain',
+  'LangGraph',
+  'CrewAI',
+  'AutoGen',
+  'MCP',
+  'agentic',
+  'agentic workflow',
+  'agentic workflows',
+  'subagent',
+  'subagents',
+  'worktree',
+  'worktrees',
+  'system prompt',
+  'LLM',
+  'LLMs',
+  'RAG',
+  'embeddings',
+  'fine-tuning',
+  'context window',
+  'guardrails',
+  'orchestrator',
 
   // Confab & local speech stack
-  'Confab', 'Kokoro', 'Silero', 'sherpa-onnx', 'onnxruntime',
-  'WASAPI', 'koffi', 'talk-back', 'hotkeys', 'STT', 'TTS', 'VAD', 'WER', 'ONNX',
+  'Confab',
+  'Kokoro',
+  'Silero',
+  'sherpa-onnx',
+  'onnxruntime',
+  'WASAPI',
+  'koffi',
+  'talk-back',
+  'hotkeys',
+  'STT',
+  'TTS',
+  'VAD',
+  'WER',
+  'ONNX',
 
   // Languages, frameworks & databases
-  'TypeScript', 'JavaScript', 'Node.js', 'Next.js', 'shadcn', 'Vite', 'esbuild', 'Webpack',
-  'Svelte', 'FastAPI', 'Pydantic', 'PyTorch', 'NumPy', 'Jupyter',
-  'SQLite', 'PostgreSQL', 'Postgres', 'MySQL', 'MongoDB', 'Redis',
-  'Supabase', 'Firebase', 'Prisma', 'GraphQL', 'tRPC',
-  'WebSocket', 'WebSockets', 'JSONL', 'YAML', 'TOML', 'WASM', 'WebAssembly',
+  'TypeScript',
+  'JavaScript',
+  'Node.js',
+  'Next.js',
+  'shadcn',
+  'Vite',
+  'esbuild',
+  'Webpack',
+  'Svelte',
+  'FastAPI',
+  'Pydantic',
+  'PyTorch',
+  'NumPy',
+  'Jupyter',
+  'SQLite',
+  'PostgreSQL',
+  'Postgres',
+  'MySQL',
+  'MongoDB',
+  'Redis',
+  'Supabase',
+  'Firebase',
+  'Prisma',
+  'GraphQL',
+  'tRPC',
+  'WebSocket',
+  'WebSockets',
+  'JSONL',
+  'YAML',
+  'TOML',
+  'WASM',
+  'WebAssembly',
 
   // Developer tools, CLI & infrastructure
-  'GitHub', 'GitLab', 'Bitbucket', 'Vercel', 'Netlify', 'Cloudflare',
-  'Dockerfile', 'Kubernetes', 'kubectl', 'Terraform', 'Nginx', 'PowerShell', 'tmux',
-  'WSL', 'SSH', 'OAuth', 'JWT', 'CORS', 'ASCII', 'localhost',
-  'stdin', 'stdout', 'stderr', 'stdio', 'CLI', 'SDK', 'CI/CD',
-  'codebase', 'monorepo', 'linter', 'ESLint', 'regex',
-  'webhook', 'webhooks', 'dotenv', 'gitignore', 'tsconfig', 'package.json',
-  'pnpm', 'npx', 'pytest', 'vitest', 'venv', 'uvicorn',
-  'async await', 'race condition', 'rebase', 'cherry-pick', 'semver', 'symlink', 'UTF-8', 'SHA-256', 'UUID'
+  'GitHub',
+  'GitLab',
+  'Bitbucket',
+  'Vercel',
+  'Netlify',
+  'Cloudflare',
+  'Dockerfile',
+  'Kubernetes',
+  'kubectl',
+  'Terraform',
+  'Nginx',
+  'PowerShell',
+  'tmux',
+  'WSL',
+  'SSH',
+  'OAuth',
+  'JWT',
+  'CORS',
+  'ASCII',
+  'localhost',
+  'stdin',
+  'stdout',
+  'stderr',
+  'stdio',
+  'CLI',
+  'SDK',
+  'CI/CD',
+  'codebase',
+  'monorepo',
+  'linter',
+  'ESLint',
+  'regex',
+  'webhook',
+  'webhooks',
+  'dotenv',
+  'gitignore',
+  'tsconfig',
+  'package.json',
+  'pnpm',
+  'npx',
+  'pytest',
+  'vitest',
+  'venv',
+  'uvicorn',
+  'async await',
+  'race condition',
+  'rebase',
+  'cherry-pick',
+  'semver',
+  'symlink',
+  'UTF-8',
+  'SHA-256',
+  'UUID'
 ]);
 
 const DEFAULTS = Object.freeze({
@@ -89,7 +202,10 @@ const BUILTIN_RULES = [
   [/\b(?:clawed|claud|clawd)\s+code\b/gi, () => 'Claude Code'],
   [/\bclaude\s+code\b/g, () => 'Claude Code'],
   [/\bClaude\s+code\b/g, () => 'Claude Code'],
-  [/\b(?:clawed|claud|clawd)(\s+(?:desktop|cli|api|sdk|opus|sonnet|haiku|md|agent|agents|hook|hooks|plugin|plugins|prompt|prompts|model|models|app|chat))\b/gi, (_, tail) => 'Claude' + tail],
+  [
+    /\b(?:clawed|claud|clawd)(\s+(?:desktop|cli|api|sdk|opus|sonnet|haiku|md|agent|agents|hook|hooks|plugin|plugins|prompt|prompts|model|models|app|chat))\b/gi,
+    (_, tail) => 'Claude' + tail
+  ],
   [/\b(agentic)\s+floor\b/gi, (_, a) => a + ' workflow'],
   [/\b(agentic)\s+floors\b/gi, (_, a) => a + ' workflows'],
   [/\b(agentic)\s+work\s+flow(s?)\b/gi, (_, a, s) => a + ' workflow' + s],
@@ -125,7 +241,11 @@ const BUILTIN_RULES = [
 function sanitizeTerm(raw) {
   if (typeof raw !== 'string') return '';
   // Hotwords files treat ':' as score separator and '/' as stream separator; strip control chars and those delimiters.
-  return raw.replace(/[\r\n\t:/]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_PHRASE_CHARS);
+  return raw
+    .replace(/[\r\n\t:/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_PHRASE_CHARS);
 }
 
 function resolve(value) {
@@ -133,13 +253,12 @@ function resolve(value) {
   const enabled = v.enabled !== false;
   const builtins = v.builtins !== false;
   const [lo, hi] = BOOST_RANGE;
-  const boost = typeof v.boost === 'number' && Number.isFinite(v.boost)
-    ? Math.min(hi, Math.max(lo, v.boost))
-    : DEFAULT_BOOST;
+  const boost =
+    typeof v.boost === 'number' && Number.isFinite(v.boost) ? Math.min(hi, Math.max(lo, v.boost)) : DEFAULT_BOOST;
 
   const seen = new Set();
   const terms = [];
-  const rawTerms = Array.isArray(v.terms) ? v.terms : (typeof v.terms === 'string' ? [v.terms] : []);
+  const rawTerms = Array.isArray(v.terms) ? v.terms : typeof v.terms === 'string' ? [v.terms] : [];
   for (const item of rawTerms) {
     const clean = sanitizeTerm(item);
     if (!clean) continue;
@@ -156,7 +275,10 @@ function resolve(value) {
     for (const [rawFrom, rawTo] of Object.entries(v.replacements)) {
       if (typeof rawFrom !== 'string' || typeof rawTo !== 'string') continue;
       const from = rawFrom.replace(/\s+/g, ' ').trim().slice(0, MAX_PHRASE_CHARS);
-      const to = rawTo.replace(/[\r\n]+/g, ' ').trim().slice(0, MAX_PHRASE_CHARS);
+      const to = rawTo
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, MAX_PHRASE_CHARS);
       if (!from || !to) continue;
       replacements[from] = to;
       if (++count >= MAX_REPLACEMENTS) break;
@@ -206,7 +328,7 @@ function parseTokensFile(tokensFile) {
       continue;
     }
     tokenRank.set(tok, id);
-    vocabLines.push(tok + '\t' + (-id));
+    vocabLines.push(tok + '\t' + -id);
   }
   return { tokenRank, vocabText: vocabLines.join('\n') + '\n' };
 }
@@ -220,7 +342,8 @@ function encodeBpe(phrase, tokenRank) {
   for (const word of words) {
     const syms = ['\u2581', ...Array.from(word)];
     while (syms.length > 1) {
-      let bestIdx = -1, bestRank = Infinity;
+      let bestIdx = -1,
+        bestRank = Infinity;
       for (let i = 0; i < syms.length - 1; i++) {
         const rank = tokenRank.get(syms[i] + syms[i + 1]);
         if (rank !== undefined && rank < bestRank) {

@@ -381,7 +381,7 @@ Talk-back starts only with Confab's own dictation (Ctrl+Shift+7). Confab can't t
 |---|---|
 | Ctrl+Shift+8 | Plain dictation. Pastes the text. Never makes an answer spoken, and leaves a waiting talk-back as it is. |
 | Ctrl+Shift+7 | Talk-back dictation. Pastes the text and makes it the talk-back draft, replacing an older one. The draft is kept even if the paste falls back to the clipboard. |
-| Cancel (off by default; `hotkeys.disarm` sets a key) | Cancel, at any time. Discards a recording in progress, so nothing is pasted. Clears the draft and the matched turn, and stops speech. It never erases text already in your agent's input box: the only keystroke Confab sends to a box is the Ctrl+V of a paste. |
+| Ctrl+Shift+0 (`hotkeys.disarm`; `"off"` turns it off) | Cancel / Resume. Cancel, at any time: discards a recording in progress, so nothing is pasted. Clears the draft and the matched turn, and stops speech. It never erases text already in your agent's input box: the only keystroke Confab sends to a box is the Ctrl+V of a paste. Pressed when there is nothing to cancel, it reads the rest of the reply that was stopped. |
 
 The keys can be changed in `settings.json` (`hotkeys`). The full behaviour of each key is under [Hotkeys](DEVELOPER_GUIDE.md#hotkeys) in the developer guide.
 
