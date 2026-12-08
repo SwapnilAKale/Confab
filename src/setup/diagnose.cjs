@@ -206,6 +206,52 @@ async function run({ root = ROOT, profile = profileApi.profileDir(), full = fals
       fix: 'The text was put on the clipboard. Click into the box and paste it with Ctrl+V. Keep focus in that box while dictating.'
     });
   }
+  const camDrop = health?.lastCameraDrop;
+  if (camDrop) {
+    const why = {
+      no_face: 'no face on camera',
+      looking_away: 'looking away',
+      blocked: 'camera blocked (shutter or lens covered)',
+      no_frames: 'no usable camera frames',
+      camera_error: 'camera error'
+    }[camDrop.reason];
+    const stats = [];
+    if (Number.isFinite(camDrop.presentShare)) stats.push('present ' + Math.round(camDrop.presentShare * 100) + '%');
+    if (Number.isFinite(camDrop.facingShare)) stats.push('facing ' + Math.round(camDrop.facingShare * 100) + '%');
+    if (Number.isFinite(camDrop.maxAwaySec)) stats.push('max away ' + camDrop.maxAwaySec.toFixed(2) + ' s');
+    const total = health?.metrics?.cameraDropped;
+    add({
+      area: 'Dictation',
+      ok: true,
+      warn: true,
+      text:
+        'Last camera piece dropped (' +
+        ago(Date.now() - camDrop.at) +
+        '): ' +
+        (why || camDrop.reason) +
+        (stats.length ? ' (' + stats.join(', ') + ')' : '') +
+        '.' +
+        (total > 1 ? ' Total dropped: ' + total + '.' : '')
+    });
+  }
+  const camTrim = health?.lastCameraTrim;
+  if (camTrim) {
+    const total = health?.metrics?.cameraTrimmed;
+    add({
+      area: 'Dictation',
+      ok: true,
+      warn: true,
+      text:
+        'Last camera piece trimmed (' +
+        ago(Date.now() - camTrim.at) +
+        '): cut ' +
+        camTrim.trimmedWords +
+        ' word(s)' +
+        (Number.isFinite(camTrim.trimmedSec) ? ' (' + camTrim.trimmedSec.toFixed(2) + ' s)' : '') +
+        ' after turning away.' +
+        (total > 1 ? ' Total trimmed: ' + total + '.' : '')
+    });
+  }
   // Agents
   let lastCalls = {};
   try {

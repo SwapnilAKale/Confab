@@ -47,6 +47,69 @@ function wordStarts(result, timing) {
       out.push(timing.start + times[i]);
   return out;
 }
+// Word {raw, text, start, end} intervals in capture-audio seconds, using alignedRecognizerResult (so short-phrase
+// padding/trimming is already undone) and overlap slicing (so joined >24 s length-limit turns stay duplicate-free).
+function wordIntervals(event) {
+  const result = event?.alignedRecognizerResult || event?.recognizerResult,
+    timing = event?.timing;
+  const tokens = result?.tokens,
+    times = result?.timestamps;
+  if (
+    !Array.isArray(tokens) ||
+    !Array.isArray(times) ||
+    tokens.length !== times.length ||
+    !Number.isFinite(timing?.start)
+  )
+    return null;
+  const durations =
+    Array.isArray(result.durations) && result.durations.length === tokens.length ? result.durations : null;
+  const words = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i],
+      t = times[i];
+    if (typeof tok !== 'string' || !Number.isFinite(t)) continue;
+    const dur = durations && Number.isFinite(durations[i]) && durations[i] >= 0 ? durations[i] : null;
+    const end = dur !== null ? t + dur : t;
+    if (!words.length || /^\s/.test(tok)) words.push({ raw: tok, relStart: t, relEnd: end, hasDur: dur !== null });
+    else {
+      const prev = words[words.length - 1];
+      prev.raw += tok;
+      if (dur !== null) {
+        prev.relEnd = Math.max(prev.relEnd, end);
+        prev.hasDur = true;
+      } else prev.relEnd = Math.max(prev.relEnd, t);
+    }
+  }
+  const segDur = Number.isFinite(timing.end) ? Math.max(0, timing.end - timing.start) : null;
+  for (let i = 0; i < words.length; i++) {
+    if (!words[i].hasDur) {
+      const fallbackEnd =
+        i + 1 < words.length
+          ? words[i + 1].relStart
+          : segDur !== null
+            ? Math.min(segDur, words[i].relStart + 0.15)
+            : words[i].relStart + 0.1;
+      words[i].relEnd = Math.max(words[i].relStart, fallbackEnd);
+    }
+  }
+  const cut =
+    Number.isInteger(event.overlap?.discardedWords) && event.overlap.discardedWords > 0
+      ? event.overlap.discardedWords
+      : 0;
+  let sliced = words.slice(cut);
+  if (event.overlap?.pendingText && Number.isFinite(event.overlap?.commitSeconds)) {
+    const limit = event.overlap.commitSeconds - 1e-6;
+    sliced = sliced.filter(w => w.relStart < limit);
+  }
+  return sliced
+    .map(w => ({
+      raw: w.raw,
+      text: w.raw.trim(),
+      start: +(timing.start + w.relStart).toFixed(4),
+      end: +(timing.start + Math.max(w.relStart, w.relEnd)).toFixed(4)
+    }))
+    .filter(w => w.text.length > 0);
+}
 // Voice mode's speech units: as speechUnits with a first piece of at most VOICE_FIRST_UNIT characters. speechUnits cuts
 // at a natural pause (a comma, a clause word) within the limit; when there is none, it takes the first natural pause
 // further on (within 91 characters), or else the whole first sentence. A first piece still longer than the limit is cut
@@ -105,4 +168,15 @@ function joinWavs(wavs) {
   head.writeUInt32LE(data.length, 40);
   return [Buffer.concat([head, data])];
 }
-module.exports = { shortReason, delay, pauseExpected, wordStarts, voiceUnits, trimEcho, isPcm16, wavSeconds, joinWavs };
+module.exports = {
+  shortReason,
+  delay,
+  pauseExpected,
+  wordStarts,
+  wordIntervals,
+  voiceUnits,
+  trimEcho,
+  isPcm16,
+  wavSeconds,
+  joinWavs
+};

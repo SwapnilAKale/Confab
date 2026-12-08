@@ -85,6 +85,8 @@ function settings(dir = profileDir()) {
       : 7200000,
     voiceInterrupt: value.voiceInterrupt !== false,
     muteTap: value.muteTap !== false,
+    cameraMode: value.cameraMode === true,
+    cameraPreview: value.cameraPreview !== false,
     ...(hotkeys ? { hotkeys } : {})
   };
 }

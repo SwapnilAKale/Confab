@@ -1,8 +1,15 @@
 'use strict';
-const { MAX_RECORDING_MS, VOICE_IDLE_MS } = require('./controller-constants.cjs'),
+const {
+    MAX_RECORDING_MS,
+    VOICE_IDLE_MS,
+    CAMERA_IDLE_MS,
+    CAMERA_AUDIO_DELAY_MS,
+    LOOK_AWAY_FLUSH_DELAY_MS
+  } = require('./controller-constants.cjs'),
   { shortReason, joinWavs, pauseExpected, voiceUnits, trimEcho } = require('./controller-helpers.cjs');
 const { DictationCapture } = require('./controller-capture.cjs'),
   { VoiceMode } = require('./controller-voice.cjs'),
+  { CameraMode } = require('./controller-camera.cjs'),
   { ReplySpeech } = require('./controller-speech.cjs');
 const { SelfEcho } = require('./self-echo.cjs');
 // Copies the methods of each group onto `target` as non-enumerable properties, like methods declared in a class.
@@ -36,6 +43,11 @@ class PcController {
     spoken = { sentences: 0, chars: 0 },
     maxRecordingMs = MAX_RECORDING_MS,
     voiceIdleMs = VOICE_IDLE_MS,
+    cameraIdleMs = CAMERA_IDLE_MS,
+    cameraAudioDelayMs = CAMERA_AUDIO_DELAY_MS,
+    lookAwayFlushDelayMs = LOOK_AWAY_FLUSH_DELAY_MS,
+    cameraMode = false,
+    cameraFactory = null,
     bargeIn = true,
     clock = Date.now
   }) {
@@ -54,6 +66,11 @@ class PcController {
       spoken,
       maxRecordingMs,
       voiceIdleMs,
+      cameraIdleMs,
+      cameraAudioDelayMs,
+      lookAwayFlushDelayMs,
+      cameraMode: cameraMode === true,
+      cameraFactory,
       bargeIn
     });
     this.readAloud = true;
@@ -199,6 +216,16 @@ class PcController {
       if (['queued', 'synthesizing'].includes(this.lastSpeech?.state)) return { name: 'preparing' };
       return { name: c.muted ? 'voice-muted' : 'voice' };
     }
+    if (c?.camera) {
+      if (!c.live) return { name: 'starting' };
+      if (c.ending) return { name: loading ? 'transcribing-loading' : 'transcribing' };
+      if (c.focusMoved) return { name: 'focus-moved' };
+      if (c.cameraState === 'blocked') return { name: 'camera-blocked' };
+      if (this.flash) return { name: this.flash, ...(this.flashReason ? { reason: this.flashReason } : {}) };
+      if (c.cameraState === 'no-face') return { name: 'camera-no-face' };
+      if (c.cameraState === 'looking-away') return { name: 'camera-away' };
+      return { name: c.talkback ? 'camera-talkback' : 'camera' };
+    }
     if (c && this.state === 'recording') {
       if (!c.live) return { name: 'starting' };
       if (c.focusMoved) return { name: 'focus-moved' };
@@ -262,6 +289,8 @@ class PcController {
       metrics: { ...this.metrics },
       lastInsertion: this.lastInsertion,
       lastRefusal: this.lastRefusal || null,
+      lastCameraDrop: this.lastCameraDrop || null,
+      lastCameraTrim: this.lastCameraTrim || null,
       lastCapture: this.lastCapture,
       lastSpeech: this.lastSpeech,
       voice: this.capture?.voice
@@ -272,6 +301,15 @@ class PcController {
             interrupt: this.voiceBargeIn(),
             resumePending: !!this.capture.resume,
             selfEcho: this.selfEcho.status()
+          }
+        : { on: false },
+      cameraMode: this.cameraMode === true,
+      camera: this.capture?.camera
+        ? {
+            on: true,
+            talkback: this.capture.talkback === true,
+            state: this.capture.cameraState,
+            pastedCount: this.capture.pastedCount
           }
         : { on: false },
       lastVoice: this.lastVoice || null,
@@ -322,7 +360,7 @@ class PcController {
   // The methods of dictation capture (controller-capture.cjs), voice mode (controller-voice.cjs) and the reply/speech
   // pipeline (controller-speech.cjs) are PcController methods too, kept in their own modules.
   static {
-    addMethods(this.prototype, DictationCapture, VoiceMode, ReplySpeech);
+    addMethods(this.prototype, DictationCapture, VoiceMode, CameraMode, ReplySpeech);
   }
 }
 module.exports = { PcController, joinWavs, pauseExpected, voiceUnits, trimEcho };

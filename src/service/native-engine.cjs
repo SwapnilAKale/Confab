@@ -174,9 +174,10 @@ class NativeSpeechEngine {
     return item.ready;
   }
   // options.voice: voice mode's capture, whose turns end after the shorter voice settle (turn-settings.cjs).
-  async start(id, emit, { voice = false } = {}) {
+  // options.camera: camera-mode capture, enabling the non-closing turn-flush command on look-away.
+  async start(id, emit, { voice = false, camera = false } = {}) {
     if (this.capture) throw Error('Speech engine is already capturing.');
-    const capture = (this.capture = { id, emit });
+    const capture = (this.capture = { id, emit, camera: camera === true });
     const child = await this.worker('asr-manual');
     if (this.capture !== capture) return;
     this.epoch++;
@@ -187,7 +188,8 @@ class NativeSpeechEngine {
       epoch: this.epoch,
       captureId: id,
       route: 'agent',
-      ...(voice ? { voice: true } : {})
+      ...(voice ? { voice: true } : {}),
+      ...(camera ? { camera: true } : {})
     });
   }
   loadNormalizer() {
@@ -224,6 +226,10 @@ class NativeSpeechEngine {
     this.pendingSamples += samples.length;
     if (this.pendingSamples > 16000 * 32) throw Error('Speech processing fell behind. Capture stopped.');
     this.workers['asr-manual'].child.send({ type: 'audio', epoch: this.epoch, captureId: id, samples: samples.buffer });
+  }
+  flushTurn(id) {
+    if (this.capture?.id === id && this.capture.camera === true)
+      this.workers['asr-manual'].child.send({ type: 'turn-flush', epoch: this.epoch, captureId: id });
   }
   end(id) {
     if (this.capture?.id === id)

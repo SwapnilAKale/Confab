@@ -197,6 +197,21 @@ class WindowsTextInput extends EventEmitter {
       this.emit('disarmed', { recording, voice: true });
       return;
     }
+    // Stopping or cancelling an active recording (e.g. camera mode pasting a piece mid-session) must always work,
+    // even while a paste is running.
+    if (this.immediate && this.recording && (id === 2 || (id === 4 && this.hotkeys.talkback))) {
+      this.recording = false;
+      this.unwatchFocus();
+      this.emit('capture', { action: 'end' });
+      return;
+    }
+    if (this.immediate && id === 3 && this.recording) {
+      this.unwatchFocus();
+      this.target = null;
+      this.recording = false;
+      this.emit('disarmed', { recording: true, voice: false });
+      return;
+    }
     if (this.busy) {
       if (this.immediate) this.emit('press', { ignored: 'insertion_busy' });
       return;
@@ -444,7 +459,7 @@ class WindowsTextInput extends EventEmitter {
     }, TAP_POLL_MS);
     this.tapWatch.unref?.();
   }
-  async insert(text, autoSend = false) {
+  async insert(text, autoSend = false, { separate = false } = {}) {
     if (this.busy) return { status: 'rejected', reason: 'insertion_busy' };
     // Immediate mode: use the box checked at the start, or check the box focused now.
     if (this.immediate && !this.target) {
@@ -476,6 +491,11 @@ class WindowsTextInput extends EventEmitter {
         return { status: before.status, reason: before.reason, ...(detail ? { detail } : {}) };
       }
       if (typeof before.value !== 'string') return { status: 'rejected', reason: 'text_unverified' };
+      const wasEmpty = before.unreadable !== true && before.value.length === 0;
+      const pasteText =
+        separate && (before.unreadable === true || (before.value.length > 0 && !/\s$/.test(before.value)))
+          ? ' ' + text
+          : text;
       reason = this.guard(true);
       if (reason) return { status: 'rejected', reason };
       // Detect editing in this field, not unrelated mouse movement elsewhere.
@@ -490,7 +510,7 @@ class WindowsTextInput extends EventEmitter {
         savedClipboard = this.api.saveClipboard();
       }
       stage = 'write_clipboard';
-      const sequence = this.api.setClipboard(text);
+      const sequence = this.api.setClipboard(pasteText);
       stage = 'recheck_target';
       const current = await this.field();
       if (current.status !== 'editable') return current;
@@ -511,7 +531,13 @@ class WindowsTextInput extends EventEmitter {
         if (reason) return { status: 'uncertain', reason };
         const after = await this.field();
         if (after.status !== 'editable') return { status: 'uncertain', reason: after.reason };
-        return { status: 'inserted', submitted: false, verified: false, reason: 'box_unreadable' };
+        return {
+          status: 'inserted',
+          submitted: false,
+          verified: false,
+          reason: 'box_unreadable',
+          ...(separate ? { wasEmpty } : {})
+        };
       }
       stage = 'verify_paste';
       let verified = false;
@@ -521,7 +547,7 @@ class WindowsTextInput extends EventEmitter {
         if (reason) return { status: 'uncertain', reason };
         const after = await this.field();
         if (after.status !== 'editable') return { status: 'uncertain', reason: after.reason };
-        if (pasteVerified(before, after, text)) {
+        if (pasteVerified(before, after, pasteText)) {
           verified = true;
           break;
         }
@@ -549,6 +575,7 @@ class WindowsTextInput extends EventEmitter {
         status: 'inserted',
         submitted: autoSend === true,
         ...(this.restoreClipboard ? { clipboardRestored } : {}),
+        ...(separate ? { wasEmpty } : {}),
         reason: autoSend === true ? 'enter_queued' : 'review_in_app'
       };
     } catch (error) {

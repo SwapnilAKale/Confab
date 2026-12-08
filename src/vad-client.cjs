@@ -12,10 +12,11 @@ class VadClient {
       ready = () => {},
       turnSettle = require('./turn-settings.cjs').DEFAULT_SETTLE,
       voice = false,
+      camera = false,
       contextOverlap = false
     }
   ) {
-    Object.assign(this, { modelRoot, events, consumed, error, ready, turnSettle, voice, contextOverlap });
+    Object.assign(this, { modelRoot, events, consumed, error, ready, turnSettle, voice, camera, contextOverlap });
     this.generation = 0;
     this.child = null;
   }
@@ -28,6 +29,7 @@ class VadClient {
         ...process.env,
         VOICE_TURN_SETTLE: String(this.turnSettle),
         VOICE_TURN_VOICE: this.voice ? '1' : '0',
+        VOICE_TURN_CAMERA: this.camera ? '1' : '0',
         VOICE_CONTEXT_OVERLAP: this.contextOverlap ? '1' : '0'
       },
       serialization: 'advanced',
@@ -62,6 +64,10 @@ class VadClient {
       type: 'audio',
       samples: samples.buffer.slice(samples.byteOffset, samples.byteOffset + samples.byteLength)
     });
+  }
+  flushTurn() {
+    if (!this.camera) return;
+    this.post({ type: 'turn-flush' });
   }
   flush() {
     this.post({ type: 'flush' });

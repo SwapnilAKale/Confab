@@ -34,6 +34,7 @@ async function run(
     createTray,
     createInput,
     createAudio,
+    createCamera,
     engineFactory,
     idleMs,
     clock,
@@ -73,6 +74,8 @@ async function run(
     tray,
     input,
     audio,
+    cameraPool = null,
+    cameraPowerThrottlingOff = null,
     updates,
     checkingUpdate = false,
     updating = false;
@@ -114,6 +117,7 @@ async function run(
         await audio?.close();
         await tray?.close();
       }
+      await cameraPool?.close();
     } finally {
       release();
     }
@@ -137,6 +141,7 @@ async function run(
       version: VERSION,
       powerThrottlingOff,
       speechPowerThrottlingOff: engine?.power ?? null,
+      cameraPowerThrottlingOff,
       phase: controller?.state || 'starting',
       models: engine?.state || 'unloaded',
       normalizerError: engine?.normalizerError || null,
@@ -145,6 +150,8 @@ async function run(
       readAloud: gate.mode !== 'off',
       tts: settings.tts,
       badge: settings.badge,
+      cameraMode: settings.cameraMode,
+      cameraPreview: settings.cameraPreview,
       checkUpdates: settings.checkUpdates,
       checkingUpdate,
       updating,
@@ -317,6 +324,20 @@ async function run(
       settings.badge = !settings.badge;
       tray.setBadgeEnabled?.(settings.badge);
       changed = 'badge';
+    } else if (action === 'cameraMode') {
+      settings.cameraMode = !settings.cameraMode;
+      controller.setCameraMode?.(settings.cameraMode);
+      if (!settings.cameraMode && cameraPool && !cameraPool.active) {
+        const pool = cameraPool;
+        cameraPool = null;
+        cameraPowerThrottlingOff = null;
+        void pool.close();
+      }
+      changed = 'cameraMode';
+    } else if (action === 'cameraPreview') {
+      settings.cameraPreview = !settings.cameraPreview;
+      cameraPool?.setPreview?.(settings.cameraPreview);
+      changed = 'cameraPreview';
     } else if (action === 'checkUpdates') {
       settings.checkUpdates = !settings.checkUpdates;
       updates?.setEnabled(settings.checkUpdates);
@@ -351,6 +372,23 @@ async function run(
       engineFactory || (() => require('./engine-factory.cjs').makeEngine(root, { profile })),
       { idleMs: settings.modelsIdleMs, busy: () => !!controller?.capture || controller?.pendingReplies > 0 }
     );
+    // Lazy camera factory: never requires camera modules or spawns a worker while cameraMode is off.
+    const cameraFactory =
+      createCamera ||
+      (() => {
+        if (!cameraPool) {
+          const modelRoot = profileApi.readRaw(profile).raw?.speech?.modelRoot || null;
+          cameraPool = require('./camera-session.cjs').createCameraPool(root, {
+            modelRoot,
+            idleMs: settings.modelsIdleMs,
+            getPreview: () => settings.cameraPreview !== false,
+            onPower: p => {
+              cameraPowerThrottlingOff = p;
+            }
+          });
+        }
+        return cameraPool.createSession();
+      });
     controller = new PcController({
       engine,
       audio,
@@ -359,6 +397,8 @@ async function run(
       lazy: true,
       spoken: spokenLimits(),
       bargeIn: settings.voiceInterrupt !== false,
+      cameraMode: settings.cameraMode === true,
+      cameraFactory,
       onTalkback: text => gate.dictated(text),
       onDisarm: () => gate.disarm(),
       saveDraft: text => {

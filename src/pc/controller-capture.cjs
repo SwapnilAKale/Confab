@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { delay } = require('./controller-helpers.cjs');
 class DictationCapture {
   async startCapture({ talkback = false } = {}) {
+    if (this.cameraMode) return this.startCameraCapture({ talkback });
     // A press during startup waits for it instead of being dropped.
     if (this.state === 'loading' && this.readying) await this.readying.catch(() => {});
     if (this.closed || this.paused) {
@@ -78,6 +79,7 @@ class DictationCapture {
   // limit: stopped by maxRecordingMs, not by a press; the limit cue replaces the stop cue.
   async endCapture({ limit = false } = {}) {
     const capture = this.capture;
+    if (capture?.camera) return this.stopCameraCapture();
     if (!capture || capture.voice || this.state !== 'recording') return;
     clearTimeout(capture.limit);
     this.state = 'transcribing';
@@ -192,7 +194,7 @@ class DictationCapture {
         await delay(100);
       }
     }
-    if (this.capture && !this.capture.voice && this.state === 'transcribing') {
+    if (this.capture && !this.capture.voice && !this.capture.camera && this.state === 'transcribing') {
       this.capture = null;
       this.state = 'ready';
     }
@@ -212,14 +214,19 @@ class DictationCapture {
     this.capture = null;
     clearTimeout(capture?.limit);
     clearTimeout(capture?.deadline);
+    if (capture?.camera) {
+      this.clearCameraTimers(capture);
+      this.discardCameraFifo(capture);
+    }
     try {
       Promise.resolve(this.audio.stop()).catch(() => {});
     } catch {}
+    if (capture?.cameraSession) this.closeCameraSession(capture.cameraSession);
     if (capture) this.engine.cancel(capture.id);
     void this.input.request('capture-reset');
     if (capture?.voice) void this.input.request('voice-reset');
     if (!this.closed) this.state = 'ready';
-    const partial = capture?.voice ? capture.parts.map(p => p.text) : capture?.parts || [];
+    const partial = capture?.voice || capture?.camera ? capture.parts.map(p => p.text) : capture?.parts || [];
     if (partial.length)
       void this.fallback(
         partial.join(' '),
@@ -235,13 +242,18 @@ class DictationCapture {
     this.capture = null;
     clearTimeout(capture?.limit);
     clearTimeout(capture?.deadline);
+    if (capture?.camera) {
+      this.clearCameraTimers(capture);
+      this.discardCameraFifo(capture);
+    }
     try {
       await this.audio.stop();
     } catch {}
+    if (capture?.cameraSession) this.closeCameraSession(capture.cameraSession);
     this.refreshBadge();
     if (capture) {
       this.engine.cancel(capture.id);
-      const partial = capture.voice ? capture.parts.map(p => p.text) : capture.parts;
+      const partial = capture.voice || capture.camera ? capture.parts.map(p => p.text) : capture.parts;
       if (partial.length && !discard)
         await this.fallback(partial.join(' '), 'Recording cancelled; partial draft saved.');
     }

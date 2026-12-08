@@ -118,7 +118,13 @@ const STATES = {
   'voice-focus-moved': { label: '⚠ Focus moved — click back into the box to keep talking', color: [214, 120, 0] },
   'voice-muted': { label: '⊘ Voice — muted (tap Ctrl+Shift to unmute)', color: [90, 90, 100] },
   'voice-speaking-muted': { label: '♪ Speaking — mic muted', color: [20, 130, 140] },
-  sent: { label: '➤ Sent', color: [30, 140, 70] }
+  sent: { label: '➤ Sent', color: [30, 140, 70] },
+  // Camera mode dictation: pastes each piece at a pause without Enter; stays open until hotkey stop or 10 min idle.
+  camera: { label: '● Dictating (camera)', color: [200, 40, 40] },
+  'camera-talkback': { label: '◆ Talk-back (camera)', color: [120, 60, 200] },
+  'camera-no-face': { label: '◌ Camera — no face', color: [96, 96, 104] },
+  'camera-away': { label: '◌ Camera — looking away', color: [96, 96, 104] },
+  'camera-blocked': { label: '⚠ Camera blocked — check shutter', color: [214, 120, 0] }
 };
 function describe(state) {
   if (!state || state.name === 'idle' || !STATES[state.name]) return null;

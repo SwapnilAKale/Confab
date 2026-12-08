@@ -69,6 +69,7 @@ function startManualRecognition(modelRoot, send) {
       id: e.captureId,
       route: e.route,
       offset: e.offset || 0,
+      camera: e.camera === true,
       queue: new RecognitionQueue({ cadence }),
       closed: false
     };
@@ -82,6 +83,7 @@ function startManualRecognition(modelRoot, send) {
             ? turnSettle
             : require('./turn-settings.cjs').resolveSettle(e.turnSettle),
       voice: e.voice === true,
+      camera: e.camera === true,
       consumed(sampleCount) {
         send({ type: 'consumed', epoch, sampleCount });
       },
@@ -251,6 +253,10 @@ function startManualRecognition(modelRoot, send) {
         const s = streams.get(e.captureId);
         if (s && !s.closed) s.vad.push(new Float32Array(e.samples));
         else send({ type: 'consumed', epoch, sampleCount: e.samples.byteLength / 4 });
+      }
+      if (e.type === 'turn-flush') {
+        const s = streams.get(e.captureId);
+        if (s && s.camera && !s.closed && !s.closing) s.vad.flushTurn();
       }
       if (e.type === 'capture-close') {
         const s = streams.get(e.captureId);

@@ -26,6 +26,13 @@ const MAX_RECORDING_MS = 10 * 60 * 1000;
 //   no turn comes back at all, it goes on after RESUME_QUIET_MS without speech. Anything pasted keeps it stopped.
 //   RESUME_ACTIVE_MS: speech reported this recently means the user is still talking, so it waits.
 const VOICE_IDLE_MS = 10 * 60 * 1000,
+  CAMERA_IDLE_MS = 10 * 60 * 1000,
+  // Camera mode PCM lookahead FIFO so turning back and speaking at once never clips the first word on 10 fps camera lag.
+  CAMERA_AUDIO_DELAY_MS = 250,
+  // Delay after both "debounced looking away" and "Silero silent" before flushing a finished camera-mode piece early.
+  LOOK_AWAY_FLUSH_DELAY_MS = 400,
+  // Mid-utterance glance-away grace (seconds) shared by CameraGate and controller-camera.cjs.
+  GLANCE_GRACE_SEC = 0.7,
   ECHO_WINDOW_MS = 3000,
   ECHO_SHARE = 0.7,
   VOICE_FIRST_UNIT = 30,
@@ -35,6 +42,10 @@ const VOICE_IDLE_MS = 10 * 60 * 1000,
 module.exports = {
   MAX_RECORDING_MS,
   VOICE_IDLE_MS,
+  CAMERA_IDLE_MS,
+  CAMERA_AUDIO_DELAY_MS,
+  LOOK_AWAY_FLUSH_DELAY_MS,
+  GLANCE_GRACE_SEC,
   ECHO_WINDOW_MS,
   ECHO_SHARE,
   VOICE_FIRST_UNIT,

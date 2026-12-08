@@ -27,6 +27,8 @@ if (mode === 'vad') {
     modelRoot,
     require('./vad-settings.cjs').fromEnv()
   );
+  const cameraMode = process.env.VOICE_TURN_CAMERA === '1';
+  let pendingTurnFlushId = null;
   send({ type: 'ready' });
   process.on('message', event => {
     try {
@@ -34,14 +36,38 @@ if (mode === 'vad') {
         const samples = new Float32Array(event.samples);
         if (!samples.every(Number.isFinite)) throw Error('Invalid audio samples');
         const events = detector.push(samples);
+        let out = context ? context.push(samples, events) : events;
+        if (cameraMode && context && pendingTurnFlushId) {
+          if (context.group?.id === pendingTurnFlushId && !context.group.open.size) {
+            pendingTurnFlushId = null;
+            out = out.concat(context.push(new Float32Array(), [], { flush: true }));
+          } else if (context.group?.id !== pendingTurnFlushId) {
+            pendingTurnFlushId = null;
+          }
+        }
         send({
           type: 'vad-events',
-          events: context ? context.push(samples, events) : events,
+          events: out,
           consumed: true,
           sampleCount: samples.length
         });
       }
+      if (event.type === 'turn-flush') {
+        if (!cameraMode || !context) return;
+        if (!context.group) return;
+        if (!context.group.open.size) {
+          pendingTurnFlushId = null;
+          send({
+            type: 'vad-events',
+            events: context.push(new Float32Array(), [], { flush: true }),
+            flushed: false
+          });
+        } else {
+          pendingTurnFlushId = context.group.id;
+        }
+      }
       if (event.type === 'flush') {
+        pendingTurnFlushId = null;
         const events = detector.flush();
         send({
           type: 'vad-events',

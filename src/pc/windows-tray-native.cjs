@@ -124,6 +124,8 @@ const MENU_ACTIONS = Object.freeze({
   18: 'voice',
   20: 'replayLast',
   22: 'resumeLast',
+  23: 'cameraMode',
+  24: 'cameraPreview',
   ...Object.fromEntries(MODES.map(([id, mode]) => [id, 'mode:' + mode])),
   ...Object.fromEntries(SPEED_ITEMS.map(s => [s.menuId, 'speed:' + s.speed]))
 });
@@ -346,6 +348,12 @@ class NativeTray {
       ]);
       addItems([
         [this.state.badge === false ? 0 : 8, 7, 'Status badge near pointer'],
+        ...('cameraMode' in this.state
+          ? [
+              [this.state.cameraMode ? 8 : 0, 23, 'Camera mode'],
+              [this.state.cameraPreview === false ? 0 : 8, 24, 'Camera preview']
+            ]
+          : []),
         [0x800, 0, null],
         [0, 17, 'Custom words…'],
         [0, 8, 'Connect agents…'],
