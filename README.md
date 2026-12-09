@@ -6,7 +6,7 @@ Local, offline dictation for Windows, with spoken replies from your coding agent
 
 - **Dictate anywhere.** Press a hotkey, speak, press again: the text is pasted into the box you were typing in. It is never sent with Enter, so you review it first. Terminals are the exception: there the text is copied to the clipboard instead (see [Terminals](#terminals)).
 - **Talk-back.** Dictate with the talk-back hotkey and the agent's reply to that message is read aloud. Everything else stays silent.
-- **Voice mode.** Talk to your agent hands-free: each thing you say is sent when you pause, the reply is read aloud, and you can interrupt it just by speaking.
+- **Voice mode** (new in 1.0). Talk to your agent hands-free: each thing you say is sent when you pause, the reply is read aloud, and you can interrupt it just by speaking. See [Voice mode](#voice-mode).
 - **Private.** Speech recognition and speech synthesis run on your PC. No audio or text leaves it. By default Confab checks GitHub once a day for a newer release (fetching only a static version file, with no user or machine data sent); untick **Check for updates** in the tray menu to stay completely offline after setup.
 
 Works with Claude Code, Codex, Cursor, Antigravity and other agents with lifecycle hooks (see [Supported agents](docs/SUPPORTED_AGENTS.md)), and with your own agent through a small HTTP call (see [Custom agents](docs/CUSTOM_AGENTS.md)).

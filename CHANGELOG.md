@@ -2,7 +2,9 @@
 
 What changed in each version of Confab, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the dates of each release's commit.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-09
+
+The first release with voice mode: talk with your agent hands-free, like a voice assistant. Click into the agent's message box and press **Ctrl+Shift+6**; see [Voice mode](README.md#voice-mode) in the README.
 
 ### Added
 
