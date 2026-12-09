@@ -39,6 +39,8 @@ const MAX_RECORDING_MS = 10 * 60 * 1000;
 //   only the reply's echo) and the user is quiet, the reply goes on from the start of the sentence it was reading. If
 //   no turn comes back at all, it goes on after RESUME_QUIET_MS without speech. Anything pasted keeps it stopped.
 //   RESUME_ACTIVE_MS: speech reported this recently means the user is still talking, so it waits.
+// - SENTENCE_END_MS: in voice mode a newer reply replaces one being read at the end of its sentence, this much later (the
+//   sentence's end is estimated from its place in its piece, and its last word must not be cut).
 // - LISTENING_QUIET_MS: the badge says "listening" from when the user is heard until their turn ends. If no turn comes
 //   back, it returns to "waiting" this long after the last speech.
 const VOICE_IDLE_MS = 10 * 60 * 1000,
@@ -62,6 +64,7 @@ const VOICE_IDLE_MS = 10 * 60 * 1000,
   BARGE_IN_LEAD_MS = 400,
   RESUME_QUIET_MS = 2500,
   RESUME_ACTIVE_MS = 600,
+  SENTENCE_END_MS = 250,
   LISTENING_QUIET_MS = 2500;
 module.exports = {
   MAX_RECORDING_MS,
@@ -81,5 +84,6 @@ module.exports = {
   BARGE_IN_LEAD_MS,
   RESUME_QUIET_MS,
   RESUME_ACTIVE_MS,
+  SENTENCE_END_MS,
   LISTENING_QUIET_MS
 };

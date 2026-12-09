@@ -1551,6 +1551,61 @@ async function interrupted(t) {
   return { ...v, before };
 }
 
+test('voice mode: a newer reply replaces the one being read at the end of its sentence, and any reply still waiting', async t => {
+  const v = voiceController(t),
+    { c, state, input } = v;
+  await c.ready();
+  await startVoice(c, input);
+  playingReplies(c, state);
+  const stops = [];
+  c.audio.stopPlayback = () => stops.push(Date.now());
+  c.reply(REPLY);
+  while (c.lastSpeech?.state !== 'playing') await wait(5);
+  const started = Date.now();
+  // 0.1 s into "Second sentence is longer and keeps going." (0.84 s), after "First sentence here." (0.4 s).
+  await wait(500);
+  c.reply('An answer already out of date.');
+  c.reply('New answer.');
+  assert.deepEqual(stops, [], 'not cut in the middle of a sentence');
+  while (!state.synth.includes('New answer.')) await wait(5);
+  assert.equal(stops.length, 1, 'stopped once');
+  const at = stops[0] - started;
+  assert.ok(at >= 1240 && at <= 1700, 'at the end of the sentence it was reading: ' + at + ' ms');
+  assert.ok(!state.synth.includes('An answer already out of date.'), 'a reply still waiting is never read');
+  assert.equal(c.status().metrics.replaced, 2);
+});
+
+test('voice mode: the pieces of one streamed reply do not replace each other', async t => {
+  const v = voiceController(t),
+    { c, state, input } = v;
+  await c.ready();
+  await startVoice(c, input);
+  playingReplies(c, state);
+  const raw = 'First piece of the answer. Second piece of the answer.';
+  c.reply('First piece of the answer.', { streamChunk: true, streamFirst: true, streamRaw: raw });
+  while (c.lastSpeech?.state !== 'playing') await wait(5);
+  c.reply('Second piece of the answer.', { streamChunk: true, streamRaw: raw });
+  while (!state.synth.includes('Second piece of the answer.')) await wait(5);
+  assert.ok(state.synth.includes('First piece of the answer.'));
+  assert.equal(c.status().metrics.replaced, undefined);
+});
+
+test('outside voice mode replies are read in turn: the user sent each message', async t => {
+  const { c, state } = voiceController(t);
+  await c.ready();
+  playingReplies(c, state);
+  const stops = [];
+  c.audio.stopPlayback = () => stops.push(Date.now());
+  c.reply(REPLY);
+  while (c.lastSpeech?.state !== 'playing') await wait(5);
+  await wait(500);
+  c.reply('New answer.');
+  while (!state.synth.includes('New answer.')) await wait(5);
+  assert.deepEqual(stops, []);
+  assert.ok(state.synth.join(' ').includes('Third one ends it.'), 'the first reply is read to its end');
+  assert.equal(c.status().metrics.replaced, undefined);
+});
+
 test('talking over a reply with nothing to say (no words come back): the reply goes on from the sentence it was reading', async t => {
   const { c, state, before } = await interrupted(t);
   await wait(700);

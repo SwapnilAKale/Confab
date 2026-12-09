@@ -3,7 +3,8 @@
 // methods (attached to its prototype in controller.cjs; `this` is the controller).
 const { spokenReply, speechUnits } = require('./reply-text.cjs'),
   { inferDateOrder } = require('./spoken-normalizer.cjs');
-const { delay, voiceUnits, isPcm16, wavSeconds, joinWavs, pauseExpected } = require('./controller-helpers.cjs');
+const { delay, voiceUnits, isPcm16, wavSeconds, joinWavs, pauseExpected } = require('./controller-helpers.cjs'),
+  { SENTENCE_END_MS } = require('./controller-constants.cjs');
 class ReplySpeech {
   cancelSpeech() {
     const wasActive = this.lastSpeech && ['queued', 'synthesizing', 'playing'].includes(this.lastSpeech.state);
@@ -18,6 +19,52 @@ class ReplySpeech {
     this.engine.cancelSpeech?.();
     this.audio.stopPlayback();
     this.refreshBadge();
+  }
+  // Voice mode: a newer reply replaces older ones still waiting or being read (the agent answered a message, then one the
+  // user sent while it worked). Nothing more of them is synthesized; the one being read goes on to the end of its
+  // sentence, or of its audio already made if that comes first. Talk-back reads replies in turn: the user sends each one.
+  supersede() {
+    const older = this.replies.filter(e => e.generation === this.generation);
+    if (!older.length) return;
+    this.generation++;
+    this.metrics.replaced = (this.metrics.replaced || 0) + 1;
+    const now = Date.now(),
+      playing = older.find(e => e.marks.some(m => m.at !== null && m.at <= now));
+    for (const e of older) if (e !== playing) e.stoppedAt ??= now;
+    const end = playing && this.sentenceEnd(playing, now);
+    if (!end) return;
+    playing.cut = setTimeout(
+      () => {
+        if (playing.done) return;
+        playing.stoppedAt ??= Date.now();
+        this.selfEcho.stop();
+        this.audio.stopPlayback();
+      },
+      Math.max(0, end - now + SENTENCE_END_MS)
+    );
+    playing.cut.unref?.();
+  }
+  // When the sentence being read at `now` ends, from its place in its piece; null when that part is not synthesized yet.
+  sentenceEnd(entry, now) {
+    if (!entry.units) return null;
+    const joined = entry.units.join(' '),
+      pieces = [];
+    let offset = 0,
+      pos = 0;
+    for (const m of entry.marks) {
+      const len = entry.units[m.index].length;
+      pieces.push({ m, offset, len });
+      if (m.at !== null && m.at <= now)
+        pos = offset + Math.min(len, Math.floor((len * (now - m.at)) / Math.max(1, m.sec * 1000)));
+      offset += len + 1;
+    }
+    const sentence = /[.!?]["'”)\]]*(?=\s|$)/g;
+    sentence.lastIndex = pos;
+    const hit = sentence.exec(joined),
+      end = hit ? hit.index + hit[0].length : joined.length;
+    for (const p of pieces)
+      if (p.m.at !== null && end <= p.offset + p.len) return p.m.at + (p.m.sec * 1000 * (end - p.offset)) / p.len;
+    return null;
   }
   // resume: the rest of a reply an interruption stopped (resumeReply); its text is already prepared, `raw` is the reply.
   // full: bypass spoken opening limits and read the whole reply. force: explicit user replay even when readAloud is off.
@@ -55,6 +102,7 @@ class ReplySpeech {
       return false;
     }
     text = prepared.text;
+    if (this.capture?.voice && !resume && (!streamChunk || streamFirst)) this.supersede();
     if (!resume) {
       this.lastSpokenReply = {
         raw,
@@ -196,6 +244,8 @@ class ReplySpeech {
         }
       })
       .finally(() => {
+        entry.done = true;
+        clearTimeout(entry.cut);
         this.replies = this.replies.filter(e => e !== entry);
         this.pendingReplies--;
         this.refreshBadge();

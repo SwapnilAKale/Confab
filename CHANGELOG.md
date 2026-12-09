@@ -15,6 +15,7 @@ What changed in each version of Confab, newest first. The layout follows [Keep a
 
 ### Fixed
 
+- Voice mode reads the newest reply. When the agent answered your first message and then one you sent while it worked, Confab read both answers in full. It now finishes the sentence it is reading and goes on with the newer answer. Talk-back still reads each answer.
 - Voice mode no longer sends you its own reply. A "hmm" while a reply was read aloud stopped the reply, and then the part of it the microphone had heard was sent as your message. The same could happen without a "hmm", during the first reply after voice mode started or when two replies followed each other.
 
 ## [0.10.2] - 2026-12-05

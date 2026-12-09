@@ -156,6 +156,16 @@ The detector hears the echo of a reply as speech, so the echo and anything the u
 
 What this costs on a laptop's own speakers: a word or two of the reply can be sent next to the user's, and a reply that leaks through Windows' echo cancelling can still be sent in pieces. Earphones avoid both. On simulated earphones no word was cut (44 sentences at two loudnesses through the real recogniser; the recogniser itself sometimes misses a soft first word such as "It"). `/health` counts turns dropped (`metrics.echoDropped`) and turns that lost some words (`metrics.echoTrimmed`).
 
+#### A newer reply replaces an older one
+
+In voice mode a pause sends a turn, so a second thought is often sent while the agent is still answering the first and waits in the agent's queue. When its reply arrives while an older one is still waiting or being read (`supersede` in `src/pc/controller-speech.cjs`):
+
+- Nothing more of the older replies is synthesized, and one still waiting is never read.
+- The one being read goes on to the end of the sentence it is on, estimated from where its piece started playing and the sentence's place in the piece, plus 0.25 s (`SENTENCE_END_MS`), so its last word is not cut. If that part of the reply was not synthesized yet, it stops where its audio runs out.
+- The new reply is read next. Pieces of one streamed reply and a reply going on after an interruption never replace anything.
+- Talk-back reads replies in turn: there the user sends each message.
+- `/health` counts replaced replies in `metrics.replaced`.
+
 #### Resume after an interruption
 
 An interrupted reply goes on when nothing was said (`resumePoint`, `turnHeard` in `src/pc/controller-voice.cjs`).
