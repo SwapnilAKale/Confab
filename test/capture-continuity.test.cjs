@@ -41,6 +41,42 @@ test('speech segmentation keeps each onset and every later utterance, as exact s
   }
 });
 
+test('voice mode: a stricter second detector says when speech may stop a reply; what is captured does not change', () => {
+  const path = require('node:path'),
+    { readWave } = require('../src/wav.cjs'),
+    speech = readWave('test/fixtures/speech-sample.wav').samples,
+    { createSegmenter } = require('../src/silero-segmenter.cjs');
+  const input = new Float32Array(16000 * 10);
+  input.set(speech, 2 * 16000);
+  // A faint copy, like an echo the detector may take for speech at 0.3.
+  for (let i = 0; i < speech.length && 6 * 16000 + i < input.length; i++) input[6 * 16000 + i] = speech[i] * 0.02;
+  const run = options => {
+    const d = createSegmenter(path.resolve('assets/models'), undefined, options),
+      out = [];
+    try {
+      for (let i = 0; i < input.length; i += 1600) out.push(...d.push(input.subarray(i, i + 1600)));
+      out.push(...d.flush());
+    } finally {
+      d.close();
+    }
+    return out;
+  };
+  const plain = run(),
+    voice = run({ interruptThreshold: 0.6 }),
+    segments = list => list.filter(e => e.type === 'segment').map(e => e.timing);
+  assert.deepEqual(segments(voice), segments(plain), 'the same speech is captured');
+  assert.ok(
+    plain.every(e => !('strong' in e)),
+    'dictation has no second detector'
+  );
+  const activity = voice.filter(e => e.type === 'activity');
+  assert.ok(activity.length > 0 && activity.every(e => typeof e.strong === 'boolean'));
+  assert.ok(
+    activity.some(e => e.strong),
+    'clear speech is strong'
+  );
+});
+
 test('call reset starts a clean detector and drops an in-flight old stream', async () => {
   const path = require('node:path'),
     { readWave } = require('../src/wav.cjs'),
@@ -153,6 +189,12 @@ test('more audio before speech with a larger preSpeechSeconds, never overlapping
     }
     return out;
   };
+  assert.equal(require('../src/vad-settings.cjs').interruptThreshold(), 0.6, 'voice mode stops a reply at 0.6');
+  assert.equal(
+    require('../src/vad-settings.cjs').interruptThreshold({ threshold: 0.8 }),
+    0.8,
+    "or the user's own higher threshold"
+  );
   const short = run({ preSpeechSeconds: 0.25 }),
     long = run({ preSpeechSeconds: 1 });
   assert.equal(short.length, 2);

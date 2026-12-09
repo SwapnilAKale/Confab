@@ -73,8 +73,8 @@ Click into any text box, in any app, then:
 
 Voice mode lets you talk with an agent hands-free, like a voice assistant:
 
-1. Click into the agent's message box (the Claude, Codex or Antigravity app, or Cursor's or VS Code's agent panel) and press **Ctrl+Shift+6**. The badge shows **◉ Voice — listening**.
-2. Speak. When you pause, what you said is sent (**➤ Sent**).
+1. Click into the agent's message box (the Claude, Codex or Antigravity app, or Cursor's or VS Code's agent panel) and press **Ctrl+Shift+6**. The badge shows **○ Voice — waiting for you to speak**.
+2. Speak up, as you would to a person across the desk. While Confab hears you the badge shows **◉ Voice — listening**. When you pause, what you said is sent (**➤ Sent**).
 3. The agent's reply is read aloud, and voice mode keeps listening.
 4. To interrupt a reply, just start talking. What you say becomes the next message. If nothing was said (a "hmm" or a sound), the reply carries on from the sentence where it stopped.
 5. To mute the microphone without leaving voice mode, tap **Ctrl+Shift** (press both, then let go), or click **Mute voice mode** in the tray menu. Replies are still read; tap again to unmute.
@@ -84,7 +84,8 @@ Things to know:
 
 - **Use the agent's app or chat panel.** In the terminal panels of VS Code and Cursor your words are pasted, and you press Enter yourself. Terminal windows get the clipboard, as with dictation.
 - **Stay in the box you started in.** If you click elsewhere, the badge warns you, and what you say goes to the clipboard instead of being sent.
-- **Headphones work best.** On a laptop's own speakers voice mode works too. If replies stop by themselves, or other sounds keep interrupting them, use **Ctrl+Shift+7** (talk-back) instead: you press a key to talk, and the reply is read aloud without listening while it speaks.
+- **Speak up to interrupt.** A reply stops when you talk over it at normal speaking loudness; small noises don't stop it. Words said more quietly are still sent.
+- **Headphones or earphones work best.** Confab never drops words you said, so when it can't tell your voice from the reply's echo, it sends both. On a laptop's own speakers, a few words of the reply can end up in your message, and a word said at the same moment as the reply may not be recognised. On a laptop's own speakers voice mode works too. If replies stop by themselves, or other sounds keep interrupting them, use **Ctrl+Shift+7** (talk-back) instead: you press a key to talk, and the reply is read aloud without listening while it speaks.
 - **One reply at a time.** If you send another message while the agent is still working, only the newest reply is read. With Antigravity and Cursor, wait for the agent to finish before speaking again.
 
 ### Terminals

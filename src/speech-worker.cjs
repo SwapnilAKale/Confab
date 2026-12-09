@@ -23,10 +23,11 @@ if (mode === 'vad') {
             voice: process.env.VOICE_TURN_VOICE === '1'
           })
         });
-  const detector = require('./silero-segmenter.cjs').createSegmenter(
-    modelRoot,
-    require('./vad-settings.cjs').fromEnv()
-  );
+  const vadSettings = require('./vad-settings.cjs').fromEnv(),
+    detector = require('./silero-segmenter.cjs').createSegmenter(modelRoot, vadSettings, {
+      interruptThreshold:
+        process.env.VOICE_TURN_VOICE === '1' ? require('./vad-settings.cjs').interruptThreshold(vadSettings) : null
+    });
   send({ type: 'ready' });
   process.on('message', event => {
     try {

@@ -111,8 +111,10 @@ const STATES = {
   failed: { label: '✕ Failed', color: [110, 20, 20] },
   preparing: { label: '… Preparing reply', color: [20, 110, 120] },
   speaking: { label: '♪ Speaking', color: [20, 130, 140] },
-  // Voice mode: listening, reading a reply (talk to interrupt, or only the keys when echo cancellation is off), sent.
-  voice: { label: '◉ Voice — listening', color: [0, 120, 90] },
+  // Voice mode: open and waiting for speech (dim), listening to speech it hears (bright), reading a reply (talk to
+  // interrupt, or only the keys when voiceInterrupt is off), sent.
+  voice: { label: '○ Voice — waiting for you to speak', color: [64, 92, 84] },
+  'voice-listening': { label: '◉ Voice — listening', color: [0, 140, 80] },
   'voice-speaking': { label: '♪ Speaking — talk to interrupt', color: [20, 130, 140] },
   'voice-speaking-keys': { label: '♪ Speaking', color: [20, 130, 140] },
   'voice-focus-moved': { label: '⚠ Focus moved — click back into the box to keep talking', color: [214, 120, 0] },

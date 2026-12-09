@@ -166,6 +166,22 @@ const timedTurn = (words, starts, start, end) => ({
     durations: words.map(() => 0.2)
   }
 });
+// What Confab read aloud, as one piece: `text` from `from` to `to` (seconds into the capture), stopped at `stopped`.
+const readAloud = (c, text, from, to, stopped = null) => ({
+  units: [text],
+  marks: [{ index: 0, at: c.capture.liveAt + from * 1000, sec: to - from }],
+  stoppedAt: stopped === null ? null : c.capture.liveAt + stopped * 1000
+});
+// Words heard evenly from one moment to another: [[word, start], ...].
+const spread = (text, from, to) => text.split(' ').map((w, i, all) => [w, from + (i * (to - from)) / all.length]);
+const heardTurn = (words, start, end) =>
+  timedTurn(
+    words.map(w => w[0]),
+    words.map(w => w[1]),
+    start,
+    end
+  );
+const wordsIn = text => text.split(' ').length;
 
 test('voice mode opens one echo-cancelled capture and sends each detected turn as a talk-back turn with Enter', async t => {
   const { c, state, input, gate } = voiceController(t);
@@ -194,6 +210,76 @@ test('voice mode opens one echo-cancelled capture and sends each detected turn a
   assert.equal(c.status().metrics.voiceSent, 2);
   assert.equal(c.state, 'recording');
   assert.equal(state.stops, 0, 'the microphone stays open');
+});
+
+test('the badge waits for speech, says listening while it hears the user, and waits again after the turn', async t => {
+  const { describe } = require('../src/pc/windows-badge-native.cjs');
+  const { c, state, input } = voiceController(t);
+  const badges = [];
+  c.notify.badge = s => badges.push(s.name);
+  await c.ready();
+  await startVoice(c, input);
+  assert.equal(c.badgeState().name, 'voice');
+  assert.match(describe({ name: 'voice' }).label, /waiting/);
+  assert.match(describe({ name: 'voice-listening' }).label, /listening/);
+  const activity = () => state.emit({ type: 'activity', utteranceId: 'a', timing: { start: 0, end: 1 } });
+  // The detector reports speech for a faint voice and a cough: still waiting.
+  feed(state, [...tone(2, 0.002), ...tone(1, 0.01), ...coughChunks()], activity);
+  assert.equal(c.badgeState().name, 'voice', 'too quiet, or not a voice');
+  const from = c.capture.samples / 16000;
+  feed(state, tone(1, 0.08), activity);
+  const to = c.capture.samples / 16000;
+  assert.equal(badges.at(-1), 'voice-listening', 'shown as soon as the user is heard');
+  // A pause inside the turn keeps it; a 24 s piece of a long turn too.
+  feed(state, tone(1.2, 0.002));
+  state.emit(turn('run the', from, from + 0.5, 'length-limit'));
+  assert.equal(c.badgeState().name, 'voice-listening', 'until the turn ends');
+  state.emit(turn('tests', from + 0.5, to));
+  await wait(10);
+  assert.equal(badges.at(-1), 'sent');
+  assert.equal(state.inserts.at(-1).text, 'run the tests');
+  c.flash = null;
+  assert.equal(c.badgeState().name, 'voice', 'waiting again');
+  // Muting while being heard: not listening, also after unmuting.
+  feed(state, tone(1, 0.08), activity);
+  assert.equal(c.badgeState().name, 'voice-listening');
+  c.toggleMute();
+  assert.equal(c.badgeState().name, 'voice-muted');
+  c.toggleMute();
+  assert.equal(c.badgeState().name, 'voice');
+});
+
+test('listening ends by itself when no turn comes back', async t => {
+  const { c, state, input } = voiceController(t);
+  const badges = [];
+  c.notify.badge = s => badges.push(s.name);
+  await c.ready();
+  await startVoice(c, input);
+  feed(state, [...tone(2, 0.002), ...tone(0.5, 0.08)], () =>
+    state.emit({ type: 'activity', utteranceId: 'a', timing: { start: 1, end: 2 } })
+  );
+  assert.equal(badges.at(-1), 'voice-listening');
+  await wait(2700);
+  assert.equal(badges.at(-1), 'voice');
+});
+
+test('words recognised in a sound too quiet to be the user are not sent', async t => {
+  const { c, state, input } = voiceController(t);
+  await c.ready();
+  await startVoice(c, input);
+  feed(state, [...tone(2, 0.002), ...tone(1, 0.01), ...tone(1.2, 0.002)]);
+  state.emit(turn('thank you', 1.5, 3));
+  await wait(10);
+  assert.deepEqual(state.inserts, []);
+  assert.equal(c.status().metrics.quietDropped, 1);
+  feed(state, [...tone(1, 0.08), ...tone(1.2, 0.002)]);
+  state.emit(turn('run the tests', 4, 5.2));
+  await wait(10);
+  assert.deepEqual(
+    state.inserts.map(i => i.text),
+    ['run the tests'],
+    'the same at a speaking level is sent'
+  );
 });
 
 test('a turn longer than the detector window is sent once, joined, at its real end', async t => {
@@ -373,46 +459,37 @@ test('without Windows echo cancellation, on speakers: its own echo never stops a
   assert.equal(c.status().metrics.interruptions, 1);
 });
 
-test("the speakers' echo of a reply is dropped; the user's own words are sent", async t => {
+test("the speakers' echo of a reply is dropped; the user's own words are sent, also when they repeat the reply", async t => {
   const { c, state, input } = voiceController(t, { echoCancel: false });
   await c.ready();
   await startVoice(c, input);
-  const live = c.capture.liveAt;
-  c.spokenEcho = {
-    text: 'the build passed and all twelve tests are green',
-    words: new Set('the build passed and all twelve tests are green'.split(' ')),
-    startedAt: live + 1000,
-    endedAt: null
-  };
-  state.emit(turn('the build passed and all tests are green', 1.5, 4));
-  await wait(10);
-  assert.equal(state.inserts.length, 0, 'the reply heard back is not sent');
-  assert.equal(c.status().metrics.echoDropped, 1);
-  state.emit(turn('tests are green', 4.5, 5));
-  await wait(10);
-  assert.equal(state.inserts.length, 0, 'a short phrase from the reply while it still plays is echo');
-  state.emit(turn('please deploy it to staging now', 5, 7));
-  await wait(10);
-  assert.deepEqual(
-    state.inserts.map(i => i.text),
-    ['please deploy it to staging now'],
-    'different words are the user and are sent'
-  );
-  c.spokenEcho.endedAt = live + 8000;
-  state.emit(turn('green', 8.5, 9));
-  await wait(10);
+  const sent = async event => {
+      const n = state.inserts.length;
+      state.emit(event);
+      await wait(10);
+      return state.inserts[n]?.text ?? null;
+    },
+    words = 'the build passed and all twelve tests are green';
+  c.read = [readAloud(c, words, 1, 5.5)];
+  assert.equal(await sent(heardTurn(spread('the bill passed an all twelve tests are green', 1.2, 5.3), 1, 6)), null);
+  assert.equal(c.status().metrics.echoDropped, 1, 'the reply heard back, misheard');
+  assert.equal(await sent(heardTurn(spread('tests are', 4.3, 5.2), 4, 5.5)), null, 'a scrap of it');
   assert.equal(
-    state.inserts.at(-1).text,
-    'green',
-    'a one-word answer after the reply ended is sent even if the reply had that word'
+    await sent(heardTurn(spread('please deploy it to staging now', 3, 5), 2.5, 5.5)),
+    'please deploy it to staging now',
+    'other words are the user'
   );
-  state.emit(turn('the build passed and all tests are green', 20, 22));
-  await wait(10);
   assert.equal(
-    state.inserts.at(-1).text,
-    'the build passed and all tests are green',
-    'long after the reply, the same words are the user'
+    await sent(heardTurn(spread('are green', 1.5, 2.2), 1, 2.5)),
+    'are green',
+    'words the reply says only later are not its echo'
   );
+  assert.equal(
+    await sent(heardTurn([['Green.', 6.1]], 5.5, 6.6)),
+    'Green.',
+    'an answer right after the reply, with its last word'
+  );
+  assert.equal(await sent(heardTurn(spread(words, 6.2, 9), 6, 9.5)), words, 'the same words, once the reply is over');
 });
 
 test('a reply that really plays reaches the self-recognition, and its echo heard while it is still playing never interrupts it; the user talking over it does', async t => {
@@ -485,61 +562,346 @@ test('a reply that really plays reaches the self-recognition, and its echo heard
   assert.equal(c.lastSpeech.state, 'cancelled');
 });
 
-test('what the user says right after interrupting is sent, with the reply own words trimmed from its start', async t => {
+test('what the user says when interrupting is sent whole; only the reply before it is cut', async t => {
   const { c, state, input } = voiceController(t);
   await c.ready();
   await startVoice(c, input);
-  const live = c.capture.liveAt,
-    reply = 'the deployment finished and every service is healthy again';
-  c.spokenEcho = { text: reply, words: new Set(reply.split(' ')), startedAt: live + 1000, endedAt: null };
-  // The turn heard from 3.0 s: the reply's tail (words starting 3.0-3.8 s), then the user from 4.3 s; the interruption
-  // is detected at 4.8 s. The recogniser gives each word's start (seconds into the segment).
-  c.capture.interruptions = [{ at: live + 4800, spoken: c.spokenEcho }];
-  c.spokenEcho.endedAt = live + 4800;
+  const live = c.capture.liveAt;
+  // The reply's tail, then the user from 4.6 s; the interruption is detected at 5.1 s. With nothing known about how the
+  // echo sounds, the reply's words are cut only when at least 3 of them open the turn.
+  c.read = [readAloud(c, 'the deployment finished and every service is healthy again', 1, 5.5, 5.1)];
+  c.capture.interruptions = [live + 5100];
   state.emit(
     timedTurn(
-      ['every', 'service', 'is', 'healthy', 'wait', 'roll', 'back', 'the', 'database', 'first'],
-      [3.0, 3.3, 3.5, 3.8, 4.3, 4.6, 4.8, 5.0, 5.2, 5.6],
+      ['and', 'every', 'service', 'wait', 'roll', 'back', 'every', 'service', 'first'],
+      [3.0, 3.2, 3.7, 4.6, 4.8, 5.0, 5.2, 5.6, 5.9],
       3.0,
       7
     )
   );
   await wait(10);
-  assert.deepEqual(
-    state.inserts.map(i => i.text),
-    ['wait roll back the database first'],
-    'sent, without the reply words'
-  );
-  assert.deepEqual(state.dictated, ['wait roll back the database first'], 'and its reply will be read');
-  // Without the interruption the same words would have been dropped as echo (mostly the reply's words).
-  c.capture.interruptions = [];
-  state.emit(turn('the deployment finished and every service is healthy again now', 5, 6));
+  assert.deepEqual(state.inserts, [{ text: 'wait roll back every service first', autoSend: true }]);
+  assert.deepEqual(state.dictated, ['wait roll back every service first'], 'and its reply will be read');
+  // The user says what the reply is saying: kept from where they started.
+  c.read = [readAloud(c, 'do you want me to run the tests now', 10, 14, 13)];
+  c.capture.interruptions = [live + 13000];
+  state.emit(timedTurn(['run', 'the', 'tests', 'now', 'please'], [12.6, 12.8, 13.0, 13.4, 13.7], 12, 14.5));
   await wait(10);
-  assert.equal(state.inserts.length, 1, 'a turn mostly of the reply words, not during an interruption, is still echo');
+  assert.equal(state.inserts.at(-1).text, 'run the tests now please');
 });
 
-test('after interrupting, the user repeating the reply own words is still sent', async t => {
-  const { c, state, input } = voiceController(t);
+// A reply on the laptop's speakers while voice mode listens: what plays comes back into the microphone 180 ms later at
+// `gain`, until it is stopped; the detector hears all of it as speech. Time is simulated.
+async function speakerRig(t, { gain = 0.15 } = {}) {
+  const { speech, pcm16, rms, prng } = require('./helpers/speech-sim.cjs');
+  t.mock.timers.enable({ apis: ['Date'], now: 1e12 });
+  const v = voiceController(t),
+    { c, state, input } = v,
+    out = new Float32Array(16000 * 60),
+    noise = prng(7);
   await c.ready();
   await startVoice(c, input);
-  const live = c.capture.liveAt,
-    reply = 'do you want me to run the tests now';
-  c.spokenEcho = { text: reply, words: new Set(reply.split(' ')), startedAt: live + 1000, endedAt: null };
-  // The user starts at 4.2 s with "run the tests" (words the reply said); the interruption is detected at 4.7 s.
-  c.capture.interruptions = [{ at: live + 4700, spoken: c.spokenEcho }];
-  c.spokenEcho.endedAt = live + 4700;
-  state.emit(timedTurn(['run', 'the', 'tests'], [4.2, 4.5, 4.7], 4.0, 5.6));
+  let at = 0,
+    end = 0;
+  const seconds = () => at / 16000;
+  c.audio.stopPlayback = () => {
+    state.stopPlayback++;
+    out.fill(0, at);
+    end = at;
+  };
+  const rig = {
+    ...v,
+    seconds,
+    // `length` seconds of reply start playing (after any reply still playing), with the words Confab knows it says. Its
+    // first 2 s are `opening` times as loud as the rest.
+    play(length, text, seed, opening = 1) {
+      const reply = speech(length, 16000, { seed, pitch: 190, level: 0.3 });
+      for (let i = 0; i < 32000; i++) reply[i] *= opening;
+      end = Math.max(end, at);
+      out.set(reply, end);
+      end += reply.length;
+      c.selfEcho.startReply();
+      c.selfEcho.play(pcm16(reply), 16000);
+      c.lastSpeech = { state: 'playing' };
+      const entry = {
+        units: [text],
+        marks: [{ index: 0, at: Date.now() + (end - reply.length - at) / 16, sec: length }],
+        stoppedAt: null
+      };
+      c.read.push(entry);
+    },
+    // The microphone hears `length` seconds, with the user's `voice` (from its start) at RMS 0.08.
+    hear(length, voice = null) {
+      const k = voice ? 0.08 / rms(voice) : 0,
+        from = at;
+      for (const stop = at + length * 16000; at < stop;) {
+        const f = Float32Array.from({ length: 320 }, (_, i) => {
+          const n = at + i,
+            o = d => (n >= d ? out[n - d] : 0);
+          return (
+            gain * (o(2880) + 0.35 * o(3248)) +
+            0.003 * (noise() * 2 - 1) +
+            (voice && n - from < voice.length ? k * voice[n - from] : 0)
+          );
+        });
+        t.mock.timers.tick(20);
+        at += 320;
+        state.onData(pcm16(f));
+        state.emit({
+          type: 'activity',
+          utteranceId: 'e',
+          timing: { start: 0, end: seconds() },
+          ...(rig.strong === undefined ? {} : { strong: rig.strong })
+        });
+      }
+    },
+    // What the stricter detector says (undefined: not reported, as in dictation).
+    strong: undefined,
+    hmm: Float32Array.from(
+      { length: 9600 },
+      (_, i) => Math.sin((2 * Math.PI * 120 * i) / 16000) + 0.4 * Math.sin((2 * Math.PI * 240 * i) / 16000)
+    ),
+    voice: (length, seed = 11) => speech(length, 16000, { seed, pitch: 120, level: 0.5 })
+  };
+  // The room, before anything plays.
+  rig.hear(2);
+  return rig;
+}
+// "Rainmeter itself, or from admin rights" as the recogniser heard it from the speakers: not the words of the reply.
+const REPLY_SAID = 'whether the risk comes from rainmeter itself or from admin rights',
+  REPLY_HEARD = 'weather a risk comes from raid meter it self ore from add men writes';
+
+test('a "hmm" over a reply stops it, but the reply heard by the microphone is never sent, however it was misheard', async t => {
+  // 'under': not a word to the recogniser, which writes down the reply's words heard under it instead.
+  for (const heardAs of [null, 'Hmm.', 'Mm-hmm.', 'under']) {
+    await t.test('"hmm" recognised as ' + heardAs, async t => {
+      const { c, state, hear, play, hmm, seconds } = await speakerRig(t);
+      play(12, REPLY_SAID, 4);
+      const start = seconds();
+      hear(5);
+      const at = seconds();
+      hear(0.6, hmm);
+      hear(2);
+      assert.equal(c.metrics.interruptions, 1, 'it stops the reply');
+      state.emit(
+        heardTurn(
+          heardAs === 'under'
+            ? [
+                ...spread('weather a risk comes', start + 0.3, at - 0.6),
+                ...spread('from rainmeter', at - 0.4, at + 0.3)
+              ]
+            : [...spread(REPLY_HEARD, start + 0.3, at), ...(heardAs ? [[heardAs, at + 0.05]] : [])],
+          start,
+          at + 0.8
+        )
+      );
+      await wait(10);
+      assert.deepEqual(state.inserts, []);
+      assert.equal(c.metrics.echoDropped, 1);
+    });
+  }
+});
+
+test('a reply is stopped only when the stricter detector hears speech too', async t => {
+  const rig = await speakerRig(t),
+    { c, hear, play, voice } = rig;
+  play(12, REPLY_SAID, 4);
+  hear(2);
+  rig.strong = false;
+  hear(2, voice(2));
+  assert.equal(c.metrics.interruptions, 0, 'speech the strict detector does not hear');
+  rig.strong = true;
+  hear(2, voice(2, 12));
+  assert.equal(c.metrics.interruptions, 1);
+});
+
+test('where the echo is not known, a turn mostly made of the reply is dropped, even if it stopped the reply', async t => {
+  // Windows' echo cancelling took all the echo the microphone heard while it was learnt, then let some through.
+  const said = 'let me check that for you now one moment please';
+  for (const [heard, sent] of [
+    ['let me check that for you now one more minute please', null],
+    ['that for you now wait which one do you recommend', 'that for you now wait which one do you recommend']
+  ]) {
+    await t.test(heard, async t => {
+      const { c, state, hear, play, seconds } = await speakerRig(t, { gain: 0 });
+      play(5, said, 4);
+      const start = seconds();
+      hear(2);
+      c.capture.interruptions = [Date.now()];
+      hear(4);
+      // Heard 0.4 s after it was read.
+      state.emit(heardTurn(spread(heard, start + 0.4, start + 5.4), start + 0.2, start + 5.8));
+      await wait(10);
+      assert.deepEqual(
+        state.inserts.map(i => i.text),
+        sent ? [sent] : []
+      );
+    });
+  }
+});
+
+test('nobody speaks: the first reply, and replies read back to back, are never sent back', async t => {
+  // Loud enough to pass for a voice until the first reply has taught how loud it comes back.
+  await t.test('the first reply', async t => {
+    const { c, state, hear, play, seconds } = await speakerRig(t, { gain: 0.5 });
+    play(5, REPLY_SAID, 4);
+    const start = seconds();
+    hear(6.5);
+    state.emit(heardTurn(spread(REPLY_HEARD, start + 0.3, start + 5), start, start + 5.5));
+    await wait(10);
+    assert.deepEqual(state.inserts, []);
+    assert.equal(c.metrics.interruptions, 0);
+  });
+  // Windows' echo cancelling lets a bit of the reply through, loud enough to stop it: a reply heard as itself is dropped.
+  // The microphone hears no echo to learn from (the cancelling took it all), so nothing about the echo is known.
+  await t.test('a leak that stops the reply', async t => {
+    const { c, state, hear, play, seconds } = await speakerRig(t, { gain: 0 });
+    play(5, 'let me check that for you now one moment please', 4);
+    const start = seconds();
+    hear(3);
+    c.capture.interruptions = [Date.now()];
+    hear(2);
+    state.emit(heardTurn(spread('that for you now', start + 2.3, start + 3.3), start + 1.5, start + 3.8));
+    await wait(10);
+    assert.deepEqual(state.inserts, []);
+  });
+  // Heard as one turn that began before the second reply, the only one whose words are compared.
+  await t.test('two replies', async t => {
+    const { c, state, hear, play, seconds } = await speakerRig(t, { gain: 0.5 });
+    play(5, REPLY_SAID, 5);
+    const start = seconds();
+    hear(5);
+    play(5, 'something else entirely', 6);
+    hear(7);
+    state.emit(
+      heardTurn(
+        [...spread(REPLY_HEARD, start + 0.3, start + 5), ...spread('something els entirely', start + 5.3, start + 10)],
+        start,
+        start + 10.5
+      )
+    );
+    await wait(10);
+    assert.deepEqual(state.inserts, []);
+    assert.equal(c.metrics.interruptions, 0);
+  });
+});
+
+test('a question asked over a reply is sent without the misheard reply before it', async t => {
+  const { c, state, hear, play, voice, seconds } = await speakerRig(t);
+  play(12, REPLY_SAID, 4);
+  const start = seconds();
+  hear(5);
+  const at = seconds();
+  hear(3, voice(2.4));
+  assert.equal(c.metrics.interruptions, 1);
+  state.emit(
+    heardTurn(
+      [...spread(REPLY_HEARD, start + 0.3, at), ...spread('no tell me about the risk instead', at + 0.05, at + 2.4)],
+      start,
+      at + 2.6
+    )
+  );
+  await wait(10);
+  assert.equal(state.inserts.length, 1);
+  // Every word of the user's. A word of the reply from just before may be left in front of them.
+  assert.ok(wordsIn(state.inserts[0].text) <= 10, state.inserts[0].text);
+  assert.match(state.inserts[0].text, /no tell me about the risk instead$/);
+  assert.equal(c.metrics.echoTrimmed, 1);
+});
+
+test('a reply that goes on after the user stopped is not added to their words', async t => {
+  const { c, state, hear, play, voice, seconds } = await speakerRig(t);
+  c.bargeIn = false;
+  play(14, REPLY_SAID, 4);
+  hear(4);
+  const at = seconds();
+  hear(2.4, voice(2.4));
+  hear(4);
+  state.emit(
+    heardTurn(
+      [...spread('so what is the next step after that', at + 0.05, at + 2.3), ...spread(REPLY_HEARD, at + 2.6, at + 6)],
+      at - 0.7,
+      at + 6.2
+    )
+  );
+  await wait(10);
+  // A word or two just after the user's last one stay: their last word may end softly.
+  assert.equal(state.inserts.length, 1);
+  assert.ok(state.inserts[0].text.startsWith('so what is the next step after that'), state.inserts[0].text);
+  assert.ok(wordsIn(state.inserts[0].text) <= 10, state.inserts[0].text);
+});
+
+test('a word or two spoken over a reply is sent, whatever it is', async t => {
+  for (const said of ['Wait.', 'Hold on.', 'Yes, please.', 'Tuesday.', 'Option two.', 'the clock'])
+    await t.test(said, async t => {
+      const { state, hear, play, hmm, seconds } = await speakerRig(t);
+      play(12, REPLY_SAID, 4);
+      const start = seconds();
+      hear(5);
+      const at = seconds();
+      hear(0.6, hmm);
+      hear(2);
+      state.emit(heardTurn([...spread(REPLY_HEARD, start + 0.3, at), ...spread(said, at, at + 0.4)], start, at + 0.8));
+      await wait(10);
+      assert.equal(state.inserts.length, 1);
+      assert.ok(state.inserts[0].text.endsWith(said), state.inserts[0].text);
+      assert.ok(
+        wordsIn(state.inserts[0].text) <= wordsIn(said) + 2,
+        'hardly any of the reply: ' + state.inserts[0].text
+      );
+    });
+});
+
+test('on headphones nothing comes back, so every word spoken over a reply is kept', async t => {
+  const { c, state, hear, play, voice, seconds } = await speakerRig(t, { gain: 0 });
+  play(12, REPLY_SAID, 4);
+  hear(5);
+  const at = seconds();
+  hear(3, voice(2.4));
+  state.emit(heardTurn(spread('no tell me about the risk instead', at + 0.05, at + 2.4), at - 0.7, at + 2.6));
   await wait(10);
   assert.deepEqual(
     state.inserts.map(i => i.text),
-    ['run the tests'],
-    'kept: those words came after the user started'
+    ['no tell me about the risk instead']
   );
-  // The reply's tail heard just before the user, in the same turn, is still trimmed.
-  c.capture.interruptions = [{ at: live + 9700, spoken: c.spokenEcho }];
-  state.emit(timedTurn(['the', 'tests', 'now', 'run', 'the', 'tests'], [8.6, 8.8, 9.0, 9.2, 9.5, 9.7], 8.6, 10.6));
-  await wait(10);
-  assert.equal(state.inserts.at(-1).text, 'run the tests', 'the echo before the user is trimmed, the user words kept');
+  assert.equal(c.metrics.echoTrimmed || 0, 0);
+  // Also a word too short to stop the reply, when the reply got louder after its echo was learnt.
+  for (const seed of [4, 5, 6, 7]) {
+    play(8, REPLY_SAID, seed, 0.3);
+    hear(4);
+    const from = seconds();
+    hear(6, voice(0.2, seed));
+    state.emit(heardTurn([['Stop.', from + 0.02]], from - 0.7, from + 0.7));
+    await wait(10);
+    assert.equal(state.inserts.at(-1).text, 'Stop.', 'reply ' + seed);
+  }
+  assert.equal(state.inserts.length, 5);
+});
+
+test('word times follow the words of the text: padded audio, the pieces of a long turn, replaced words', () => {
+  const { wordStarts } = require('../src/pc/controller-helpers.cjs'),
+    result = (words, times) => ({ tokens: words.map(w => ' ' + w), timestamps: times }),
+    timing = { start: 10, end: 14 };
+  const full = result(['a', 'b', 'c', 'd'], [0, 1, 2, 3]);
+  assert.deepEqual(wordStarts({ text: 'a b c d', timing, recognizerResult: full }), [10, 11, 12, 13]);
+  assert.deepEqual(
+    wordStarts({
+      text: 'a b',
+      timing,
+      recognizerResult: result(['a', 'b'], [0.2, 1.2]),
+      alignedRecognizerResult: result(['a', 'b'], [0.75, 1.75])
+    }),
+    [10.75, 11.75],
+    'times into the captured audio, not the padded audio'
+  );
+  assert.deepEqual(
+    wordStarts({ text: 'b c', timing, recognizerResult: full, overlap: { discardedWords: 1, pendingText: 'd' } }),
+    [11, 12],
+    'without the words already sent and the ones held back'
+  );
+  assert.deepEqual(wordStarts({ text: 'ab c d', timing, recognizerResult: full }).length, 3, 'one time per word');
+  assert.equal(wordStarts({ text: 'held back', timing, recognizerResult: result([], []) }), null);
+  assert.equal(wordStarts({ text: 'a', timing }), null);
 });
 
 test('the voice key after a message was sent: the reply being read stops, the reply still awaited is not read, last words are pasted, not sent', async t => {

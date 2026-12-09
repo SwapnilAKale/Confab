@@ -1,8 +1,7 @@
 'use strict';
-// Pure helpers of PcController (controller.cjs): badge reasons, playback timing, word times, voice units, echo trimming
-// and WAV handling. joinWavs, pauseExpected, voiceUnits and trimEcho are re-exported from controller.cjs.
-const { speechUnits } = require('./reply-text.cjs'),
-  { normalize: normalizeText } = require('./talkback.cjs');
+// Pure helpers of PcController (controller.cjs): badge reasons, playback timing, word times, voice units, word comparison
+// and WAV handling. joinWavs, pauseExpected and voiceUnits are re-exported from controller.cjs.
+const { speechUnits } = require('./reply-text.cjs');
 const { VOICE_FIRST_UNIT } = require('./controller-constants.cjs');
 // First sentence of a failure, at most 70 characters, for the badge.
 function shortReason(message) {
@@ -29,10 +28,14 @@ function pauseExpected(upcoming, elapsedMs, doneUnits, doneChars, doneSec, buffe
   }
   return false;
 }
-// Start time (seconds into the capture) of each word of a recognised segment, from the recogniser's token times
-// (seconds into the segment; a token starting with a space starts a word), or null when they are missing.
-function wordStarts(result, timing) {
-  const tokens = result?.tokens,
+// Start time (seconds into the capture) of each word of a 'final' event's text, from the recogniser's token times
+// (seconds into the segment; a token starting with a space starts a word), or null when they are missing. The aligned
+// times are used where the recogniser was given padded or trimmed audio. A piece of a long turn repeats words of the one
+// before it and holds back its last ones: its text starts after `discardedWords`.
+function wordStarts(event) {
+  const result = event.alignedRecognizerResult || event.recognizerResult,
+    timing = event.timing,
+    tokens = result?.tokens,
     times = result?.timestamps;
   if (
     !Array.isArray(tokens) ||
@@ -45,7 +48,19 @@ function wordStarts(result, timing) {
   for (let i = 0; i < tokens.length; i++)
     if (typeof tokens[i] === 'string' && Number.isFinite(times[i]) && (!out.length || /^\s/.test(tokens[i])))
       out.push(timing.start + times[i]);
-  return out;
+  const words = wordsOf(event.text).length,
+    cut = event.overlap?.discardedWords || 0,
+    own = event.overlap
+      ? out.slice(cut, event.overlap.pendingText ? -wordsOf(event.overlap.pendingText).length : undefined)
+      : out;
+  // A vocabulary replacement can change the number of words: the times are then spread over them.
+  return own.length ? Array.from({ length: words }, (_, i) => own[Math.floor((i * own.length) / words)]) : null;
+}
+const wordsOf = text => String(text).trim().split(/\s+/).filter(Boolean);
+// Word times for a piece without the recogniser's: spread evenly over it.
+function evenStarts({ text, timing }) {
+  const words = wordsOf(text);
+  return words.map((_, i) => timing?.start + (i * (timing?.end - timing?.start)) / words.length);
 }
 // Voice mode's speech units: as speechUnits with a first piece of at most VOICE_FIRST_UNIT characters. speechUnits cuts
 // at a natural pause (a comma, a clause word) within the limit; when there is none, it takes the first natural pause
@@ -65,22 +80,18 @@ function voiceUnits(text) {
     Boolean
   );
 }
-// Drops from the start of a heard turn the longest run of two or more words (at most `limit`) that the reply also
-// said, in that order: the reply's tail heard before the user's own words. Returns the rest ('' when it was all the
-// reply's words).
-function trimEcho(text, spoken, limit = Infinity) {
-  if (!spoken?.text) return text;
-  const tokens = String(text).trim().split(/\s+/).filter(Boolean),
-    reply = ' ' + spoken.text + ' ';
-  let cut = 0;
-  for (let k = Math.min(tokens.length, limit); k >= 2; k--) {
-    const phrase = normalizeText(tokens.slice(0, k).join(' '));
-    if (phrase && reply.includes(' ' + phrase + ' ')) {
-      cut = k;
-      break;
-    }
+// Whether a heard word may be a misheard word of the reply: the same, a part of it ("rain" for "Rainmeter"), or at least
+// 60% of its letters.
+function alike(a, b) {
+  if (a === b || (Math.min(a.length, b.length) >= 4 && (a.includes(b) || b.includes(a)))) return true;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
   }
-  return tokens.slice(cut).join(' ');
+  return 1 - row[b.length] / Math.max(a.length, b.length) >= 0.6;
 }
 function isPcm16(wav) {
   return (
@@ -105,4 +116,16 @@ function joinWavs(wavs) {
   head.writeUInt32LE(data.length, 40);
   return [Buffer.concat([head, data])];
 }
-module.exports = { shortReason, delay, pauseExpected, wordStarts, voiceUnits, trimEcho, isPcm16, wavSeconds, joinWavs };
+module.exports = {
+  shortReason,
+  delay,
+  pauseExpected,
+  wordStarts,
+  wordsOf,
+  evenStarts,
+  voiceUnits,
+  alike,
+  isPcm16,
+  wavSeconds,
+  joinWavs
+};

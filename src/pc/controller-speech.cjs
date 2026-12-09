@@ -2,8 +2,7 @@
 // The reply/speech pipeline: stopping speech, reading replies aloud, replay, resume and the voice preview. PcController
 // methods (attached to its prototype in controller.cjs; `this` is the controller).
 const { spokenReply, speechUnits } = require('./reply-text.cjs'),
-  { inferDateOrder } = require('./spoken-normalizer.cjs'),
-  { normalize: normalizeText } = require('./talkback.cjs');
+  { inferDateOrder } = require('./spoken-normalizer.cjs');
 const { delay, voiceUnits, isPcm16, wavSeconds, joinWavs, pauseExpected } = require('./controller-helpers.cjs');
 class ReplySpeech {
   cancelSpeech() {
@@ -13,7 +12,7 @@ class ReplySpeech {
       if (rem.length) this.stoppedReply = rem;
     }
     this.selfEcho.stop();
-    if (this.spokenEcho && this.spokenEcho.endedAt === null) this.spokenEcho.endedAt = Date.now();
+    for (const e of this.read) e.stoppedAt ??= Date.now();
     this.generation++;
     if (wasActive) this.lastSpeech = { state: 'cancelled', reason: 'new_input_or_stop' };
     this.engine.cancelSpeech?.();
@@ -69,8 +68,10 @@ class ReplySpeech {
     this.lastReply = timing;
     if (!resume && (!streamChunk || streamFirst)) void this.cue('tick');
     // Where each piece of the reply starts playing (marks), so an interruption knows how far it got (resumePoint).
-    const entry = { generation, text, raw, units: null, marks: [] };
+    const entry = { generation, text, raw, units: null, marks: [], stoppedAt: null };
     this.replies.push(entry);
+    // The last replies stay known after they end: their echo is recognised by the words (ownWords).
+    this.read = [...this.read.slice(-9), entry];
     this.refreshBadge();
     const mark = name => {
       if (timing[name] === undefined) timing[name] = Date.now() - timing.receivedAt;
@@ -87,14 +88,6 @@ class ReplySpeech {
           return;
         }
         this.lastSpeech = { state: 'synthesizing' };
-        // Voice mode's echo filter compares what the microphone hears with the words being read.
-        const words = normalizeText(text),
-          echo = (this.spokenEcho = {
-            text: words,
-            words: new Set(words.split(' ').filter(Boolean)),
-            startedAt: Date.now(),
-            endedAt: null
-          });
         // Synthesize whole units (see speechUnits), join their audio, and play the reply through one
         // output stream. Playback starts after the first unit unless a later unit is predicted to leave a
         // pause of more than PAUSE_LIMIT_MS; then it waits for the next unit and checks again. Pauses can
@@ -190,7 +183,6 @@ class ReplySpeech {
         if (stream) await stream.end();
         await playback;
         mark('finishedMs');
-        echo.endedAt = Date.now();
         if (generation === this.generation) {
           this.metrics.played++;
           this.lastSpeech = { state: 'completed' };
@@ -205,7 +197,6 @@ class ReplySpeech {
       })
       .finally(() => {
         this.replies = this.replies.filter(e => e !== entry);
-        if (this.spokenEcho && this.spokenEcho.endedAt === null) this.spokenEcho.endedAt = Date.now();
         this.pendingReplies--;
         this.refreshBadge();
       });

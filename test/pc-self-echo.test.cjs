@@ -7,8 +7,9 @@ const { SelfEcho, VoiceMeter, pitchStrength } = require('../src/pc/self-echo.cjs
   { speech, cough, pcm16, rms, microphone } = require('./helpers/speech-sim.cjs');
 const OUT = 24000;
 // Plays a 10 s reply after 2 s of quiet room; returns the first time (s after the reply starts) the meter says
-// "the user is speaking", or null, and what was learnt.
-function run({ gain, delayMs, userLevel = null, userAt = 5, seed = 1, sound = null }) {
+// "the user is speaking", or null, and what was learnt. The user is userLevel times as loud as the echo, and at least
+// RMS userRms: someone talking to voice mode speaks up, also over a faint echo.
+function run({ gain, delayMs, userLevel = null, userRms = 0.03, userAt = 5, seed = 1, sound = null }) {
   let now = 100000;
   const selfEcho = new SelfEcho({ clock: () => now }),
     meter = new VoiceMeter({ selfEcho });
@@ -29,7 +30,7 @@ function run({ gain, delayMs, userLevel = null, userAt = 5, seed = 1, sound = nu
   if (userLevel !== null) {
     user = sound ? sound(seed) : speech(4, 16000, { seed: seed + 99, pitch: 120, level: 1 });
     const echo = rms(microphone({ output: reply, outRate: OUT, seconds: 10, delayMs, gain, noise: 0 }).subarray(16000)),
-      k = (echo * userLevel) / rms(user);
+      k = Math.max(userRms, echo * userLevel) / rms(user);
     for (let i = 0; i < user.length; i++) user[i] *= k;
   }
   return {
@@ -51,12 +52,12 @@ test('its own reply never counts as the user, at any echo loudness or delay, for
       }
 });
 
-test('a voice talking over the reply is the user: usually within about 0.6 s; at most 2.2 s at 1.5 times the echo loudness, 1.7 s at twice, 1 s at 3 times', () => {
+test('a voice talking over the reply is the user: usually within about 0.6 s; at most 3.2 s at 1.5 times the echo loudness, 1.7 s at twice, 1.4 s at 3 times', () => {
   // Many seeds and start times, so the slow cases (the user starting while the reply is loud) are included.
   for (const [level, limit] of [
-    [1.5, 2.2],
+    [1.5, 3.2],
     [2, 1.7],
-    [3, 1]
+    [3, 1.4]
   ]) {
     const latencies = [];
     // 108 runs per level: echo gains, delays, seeds and start times the slow cases come from.
@@ -78,6 +79,98 @@ test('a voice talking over the reply is the user: usually within about 0.6 s; at
       sorted[Math.floor(sorted.length / 2)] <= 0.7,
       `x${level}: median ${sorted[Math.floor(sorted.length / 2)].toFixed(2)} s`
     );
+  }
+});
+
+test('a quiet voice or sound does not stop the reply, even when it is well above a faint echo', () => {
+  for (const delayMs of [40, 200, 400])
+    for (const seed of [1, 2, 3, 4]) {
+      const r = run({ gain: 0.05, delayMs, userLevel: 3, userRms: 0, userAt: 4.1, seed });
+      assert.equal(r.first, null, `RMS below 0.01, delay ${delayMs} ms, seed ${seed}: not an interruption`);
+    }
+});
+
+test('a turn counts only when the user spoke up: short words do, quiet speech, a cough and the echo of a reply do not', () => {
+  const heard = (sound, { level, noise = 0.002, lead = 2 }) => {
+    let now = 1000;
+    const meter = new VoiceMeter({ selfEcho: new SelfEcho({ clock: () => now }) }),
+      k = level / rms(sound),
+      mic = microphone({
+        output: new Float32Array(1),
+        outRate: OUT,
+        seconds: lead + sound.length / 16000 + 1.2,
+        delayMs: 0,
+        gain: 0,
+        noise,
+        user: sound.map(v => v * k),
+        userAt: lead
+      });
+    for (let i = 0; i + 320 <= mic.length; i += 320) meter.push(pcm16(mic.subarray(i, i + 320)), (now += 20));
+    return meter.spokeBetween(Math.max(0, lead - 0.75), lead + sound.length / 16000);
+  };
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const word = speech(0.35, 16000, { seed, pitch: 130 }),
+      sentence = speech(3, 16000, { seed, pitch: 130 });
+    assert.equal(heard(word, { level: 0.04 }), true, 'a short word, seed ' + seed);
+    assert.equal(heard(sentence, { level: 0.04 }), true, 'a sentence, seed ' + seed);
+    assert.equal(heard(sentence, { level: 0.04, lead: 0 }), true, 'spoken as soon as voice mode starts, seed ' + seed);
+    assert.equal(heard(sentence, { level: 0.06, noise: 0.03 }), true, 'in a noisy room, seed ' + seed);
+    assert.equal(heard(sentence, { level: 0.01 }), true, 'a soft voice, seed ' + seed);
+    assert.equal(heard(sentence, { level: 0.003 }), false, 'a faint voice, seed ' + seed);
+    assert.equal(heard(cough(0.5, 1, { seed }), { level: 0.1 }), false, 'a loud cough, seed ' + seed);
+  }
+  // The second reply's echo, from its very start: the first reply taught how loud it comes back.
+  let now = 1000;
+  const selfEcho = new SelfEcho({ clock: () => now }),
+    meter = new VoiceMeter({ selfEcho }),
+    play = seed => {
+      const reply = speech(6, OUT, { seed, pitch: 190, level: 0.3 }),
+        mic = microphone({ output: reply, outRate: OUT, seconds: 8, delayMs: 180, gain: 0.5, seed });
+      selfEcho.startReply();
+      selfEcho.play(pcm16(reply), OUT);
+      for (let i = 0; i < mic.length; i += 320) meter.push(pcm16(mic.subarray(i, i + 320)), (now += 20));
+    };
+  play(1);
+  assert.equal(selfEcho.sure(), true);
+  play(2);
+  assert.equal(meter.spokeBetween(8, 14.5), false, 'echo is not a turn');
+  assert.equal(meter.onlyEcho(9, 13), true);
+  assert.equal(meter.talkedFrom(8, 14.5), null);
+  assert.equal(meter.spokeBetween(15, 99), true, 'audio never heard is not judged');
+});
+
+test('where the user started is never put later than they did: a voice that began before the echo was known has no known start', () => {
+  // As measured on earphones: the echo became known (sure) halfway through the user's sentence. Frames before it could
+  // not count as the user, and their start was put 2 s late, cutting their first words.
+  for (const seed of [1, 2, 3, 4]) {
+    for (const [userAt, sureAt] of [
+      [0.3, 2],
+      [0.3, 0],
+      [3, 1]
+    ]) {
+      let now = 1000;
+      const selfEcho = new SelfEcho({ clock: () => now }),
+        meter = new VoiceMeter({ selfEcho }),
+        user = speech(2.5, 16000, { seed: seed + 9, pitch: 120 }),
+        k = 0.08 / rms(user),
+        mic = microphone({
+          output: new Float32Array(1),
+          outRate: OUT,
+          seconds: 6,
+          delayMs: 0,
+          gain: 0,
+          seed,
+          userAt,
+          user: user.map(v => v * k)
+        });
+      selfEcho.audible = () => true;
+      selfEcho.sure = () => now >= 1000 + sureAt * 1000;
+      for (let i = 0; i + 320 <= mic.length; i += 320) meter.push(pcm16(mic.subarray(i, i + 320)), (now += 20));
+      const talked = meter.talkedFrom(0, 6),
+        what = `user at ${userAt} s, sure from ${sureAt} s, seed ${seed}: ${talked}`;
+      if (sureAt > userAt) assert.equal(talked, null, what);
+      else assert.ok(talked !== null && Math.abs(talked - userAt) <= 0.3, what);
+    }
   }
 });
 

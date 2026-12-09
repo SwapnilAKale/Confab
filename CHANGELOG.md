@@ -2,6 +2,21 @@
 
 What changed in each version of Confab, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the dates of each release's commit.
 
+## [Unreleased]
+
+### Added
+
+- Voice mode has two badges where it had one: **○ Voice — waiting for you to speak** while the microphone is open and nobody is speaking, and **◉ Voice — listening** while Confab hears you.
+
+### Changed
+
+- Voice mode needs you to speak up to stop a reply, and stops it only when it is sure it hears speech. Quiet sounds and the echo of a reply from the laptop's speakers stop it much less often, and one or two words from a sound too quiet to be a voice are not sent. Words are still captured as before, so a soft first word is kept. Dictation and talk-back hear as before.
+- Voice mode keeps every word you say. When it isn't sure whether a word was you or the reply's echo, it sends it. On a laptop's speakers, a word of the reply can therefore end up next to yours; earphones avoid that. A message made mostly of the reply's own words, heard as it read them, is still taken for its echo.
+
+### Fixed
+
+- Voice mode no longer sends you its own reply. A "hmm" while a reply was read aloud stopped the reply, and then the part of it the microphone had heard was sent as your message. The same could happen without a "hmm", during the first reply after voice mode started or when two replies followed each other.
+
 ## [0.10.2] - 2026-12-05
 
 ### Fixed

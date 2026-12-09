@@ -1,6 +1,6 @@
 'use strict';
 const { MAX_RECORDING_MS, VOICE_IDLE_MS } = require('./controller-constants.cjs'),
-  { shortReason, joinWavs, pauseExpected, voiceUnits, trimEcho } = require('./controller-helpers.cjs');
+  { shortReason, joinWavs, pauseExpected, voiceUnits } = require('./controller-helpers.cjs');
 const { DictationCapture } = require('./controller-capture.cjs'),
   { VoiceMode } = require('./controller-voice.cjs'),
   { ReplySpeech } = require('./controller-speech.cjs');
@@ -59,6 +59,7 @@ class PcController {
     this.readAloud = true;
     this.pendingReplies = 0;
     this.replies = [];
+    this.read = [];
     // clock: time for the voice-mode loudness and self-echo timeline (tests use a simulated one).
     this.clock = clock;
     this.selfEcho = new SelfEcho({ clock });
@@ -197,7 +198,8 @@ class PcController {
           name: c.muted ? 'voice-speaking-muted' : this.voiceBargeIn() ? 'voice-speaking' : 'voice-speaking-keys'
         };
       if (['queued', 'synthesizing'].includes(this.lastSpeech?.state)) return { name: 'preparing' };
-      return { name: c.muted ? 'voice-muted' : 'voice' };
+      // Open and waiting for speech, or listening to speech it hears (hearing in controller-voice.cjs).
+      return { name: c.muted ? 'voice-muted' : c.listening ? 'voice-listening' : 'voice' };
     }
     if (c && this.state === 'recording') {
       if (!c.live) return { name: 'starting' };
@@ -325,4 +327,4 @@ class PcController {
     addMethods(this.prototype, DictationCapture, VoiceMode, ReplySpeech);
   }
 }
-module.exports = { PcController, joinWavs, pauseExpected, voiceUnits, trimEcho };
+module.exports = { PcController, joinWavs, pauseExpected, voiceUnits };
