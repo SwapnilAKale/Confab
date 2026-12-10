@@ -24,3 +24,6 @@ assets/models-verified.json
 
 # Release build artifacts
 dist/
+
+# Local echo investigation notes
+docs/ECHO_EXPERIMENTS.md

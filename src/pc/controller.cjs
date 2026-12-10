@@ -37,9 +37,11 @@ class PcController {
     maxRecordingMs = MAX_RECORDING_MS,
     voiceIdleMs = VOICE_IDLE_MS,
     bargeIn = true,
+    speakerMode = false,
     clock = Date.now
   }) {
     // bargeIn: speaking stops a reply in voice mode (settings voiceInterrupt). Off, only the keys stop it.
+    // speakerMode: user-selected speaker mode (settings speakerMode): keeps voice barge-in off so speakers never echo-cut.
     Object.assign(this, {
       engine,
       audio,
@@ -54,7 +56,8 @@ class PcController {
       spoken,
       maxRecordingMs,
       voiceIdleMs,
-      bargeIn
+      bargeIn,
+      speakerMode
     });
     this.readAloud = true;
     this.pendingReplies = 0;
@@ -108,6 +111,7 @@ class PcController {
       else if (e.ignored === 'recording') this.rejectPress('Finish the dictation first, then start voice mode.');
     });
     input.on('disarmed', e => this.disarm(e));
+    input.voiceSpeechCancel = () => this.cancelVoiceSpeechOnly();
     // Focus left (or returned to) the box where dictation started; recording continues either way.
     input.on('focus', e => {
       const c = this.capture;
@@ -144,10 +148,25 @@ class PcController {
     }
     if (!this.closed) this.state = 'ready';
   }
+  // In voice mode, pressing Cancel (Ctrl+Shift+0) while a reply is queued/synthesizing/playing stops only the
+  // read-aloud and keeps voice mode open, discarding the short speaker decay before reopening the mic.
+  cancelVoiceSpeechOnly() {
+    const c = this.capture;
+    const wasSpeaking = !!(this.lastSpeech && ['queued', 'synthesizing', 'playing'].includes(this.lastSpeech.state));
+    if (!c?.voice || c.ending || !wasSpeaking) return false;
+    this.dropResume(c);
+    this.cancelSpeech({ discardTail: true });
+    void this.cue('tick');
+    this.flash = null;
+    this.refreshBadge();
+    return true;
+  }
   // Disarm: stop playback, clear queued replies, discard any recording (nothing is pasted) and cancel
-  // the pending talk-back. When nothing is active and a stopped reply is waiting, resume it instead.
+  // the pending talk-back. In voice mode while a reply is actively playing/preparing, stops only the reply and stays
+  // in voice mode. When nothing is active and a stopped reply is waiting, resumes it instead.
   // The disarm cue plays when a recording or talk-back was cancelled; otherwise a soft tick acknowledges the press.
   disarm() {
+    if (this.cancelVoiceSpeechOnly()) return false;
     const cancelled = !!this.capture;
     const wasSpeaking = !!(this.lastSpeech && ['queued', 'synthesizing', 'playing'].includes(this.lastSpeech.state));
     this.actions = this.actions.then(() => this.cancelCapture({ discard: true })).catch(e => this.failCapture(e));
@@ -270,13 +289,18 @@ class PcController {
         ? {
             on: true,
             muted: this.capture.muted === true,
+            muteLocked: this.muteLocked(this.capture),
+            playbackGated: this.capture.playbackGated === true,
             echoCancel: this.capture.echoCancel === true,
+            speakerMode: this.speakerMode === true,
             interrupt: this.voiceBargeIn(),
             resumePending: !!this.capture.resume,
             selfEcho: this.selfEcho.status()
           }
         : { on: false },
       lastVoice: this.lastVoice || null,
+      // Voice mode: the last time focus left its box: what changed, and whether it was followed (an app's own change).
+      lastFocusChange: this.input?.lastFocusChange ?? null,
       lastError: this.lastError,
       notificationAccepted: this.notificationAccepted
     };
@@ -295,6 +319,10 @@ class PcController {
   setReadAloud(enabled) {
     this.readAloud = enabled;
     if (!enabled) this.cancelSpeech();
+  }
+  setSpeakerMode(enabled) {
+    this.speakerMode = enabled === true;
+    this.refreshBadge();
   }
   async close() {
     if (this.closed) return;

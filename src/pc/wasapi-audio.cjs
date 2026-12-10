@@ -98,7 +98,6 @@ const check = (hr, what) => {
 const release = object => {
   if (object) call(object, 2, P.release);
 };
-const delay = ms => new Promise(r => setTimeout(r, ms));
 const pcmFormat = rate => ({ tag: 1, channels: 1, rate, byteRate: rate * 2, align: 2, bits: 16, extra: 0 });
 
 class WasapiAudio extends EventEmitter {
@@ -112,6 +111,19 @@ class WasapiAudio extends EventEmitter {
     this.outputs = new Map();
     this.queue = Promise.resolve();
     this.playGeneration = 0;
+    this.activeRender = null;
+    this.renderWakes = new Set();
+  }
+  sleepRender(ms) {
+    return new Promise(resolve => {
+      const done = () => {
+        clearTimeout(t);
+        this.renderWakes.delete(done);
+        resolve();
+      };
+      const t = setTimeout(done, ms);
+      this.renderWakes.add(done);
+    });
   }
   defaultDevice(flow) {
     const device = [null];
@@ -230,7 +242,8 @@ class WasapiAudio extends EventEmitter {
     this.output(24000);
   }
   // Plays PCM chunks from `next()` (null when finished) on the persistent output stream.
-  async render(rate, next, generation) {
+  // onStart(at): optional callback invoked with Date.now() the moment IAudioClient::Start actually begins rendering.
+  async render(rate, next, generation, onStart = null) {
     let s;
     try {
       s = this.output(rate);
@@ -245,6 +258,7 @@ class WasapiAudio extends EventEmitter {
       started = false;
     const deadline = () => Date.now() + 10000;
     let stall = deadline();
+    this.activeRender = s;
     try {
       for (;;) {
         if (generation !== this.playGeneration) break;
@@ -255,11 +269,12 @@ class WasapiAudio extends EventEmitter {
             pending = undefined;
           }
         }
+        if (generation !== this.playGeneration) break;
         const padding = [0];
         check(call(s.client, 6, P.count, padding), 'Read playback position');
         if (pending === undefined) {
           if (padding[0] === 0 || !started) break;
-          await delay(10);
+          await this.sleepRender(10);
           continue;
         }
         const room = s.frames - padding[0],
@@ -274,13 +289,17 @@ class WasapiAudio extends EventEmitter {
           if (!started) {
             check(call(s.client, 10, P.simple), 'Start playback');
             started = true;
+            try {
+              onStart?.(Date.now());
+            } catch {}
           }
         } else {
           if (Date.now() > stall) throw Error('Speaker playback timed out.');
-          await delay(10);
+          await this.sleepRender(10);
         }
       }
     } finally {
+      if (this.activeRender === s) this.activeRender = null;
       try {
         call(s.client, 11, P.simple);
         call(s.client, 12, P.simple);
@@ -317,7 +336,7 @@ class WasapiAudio extends EventEmitter {
     return this.play(wav.subarray(44), wav.readUInt32LE(24));
   }
   // One stream for a whole reply: chunks written while earlier ones play continue without a gap.
-  stream(rate = 24000) {
+  stream(rate = 24000, { onStart } = {}) {
     const generation = this.playGeneration,
       chunks = [];
     let ended = false,
@@ -327,13 +346,21 @@ class WasapiAudio extends EventEmitter {
         if (chunks.length) return chunks.shift();
         if (ended || generation !== this.playGeneration) return null;
         await new Promise(r => {
-          wake = r;
-          setTimeout(r, 20);
+          const done = () => {
+            clearTimeout(t);
+            this.renderWakes.delete(done);
+            if (wake === done) wake = null;
+            r();
+          };
+          wake = done;
+          const t = setTimeout(done, 20);
+          this.renderWakes.add(done);
         });
-        wake = null;
       }
     };
-    const job = this.queue.then(() => generation === this.playGeneration && this.render(rate, next, generation));
+    const job = this.queue.then(
+      () => generation === this.playGeneration && this.render(rate, next, generation, onStart)
+    );
     this.queue = job.catch(() => {});
     job.catch(() => {});
     return {
@@ -408,6 +435,16 @@ class WasapiAudio extends EventEmitter {
   }
   stopPlayback() {
     this.playGeneration++;
+    // Cut WASAPI hardware output immediately on barge-in rather than waiting for the 10-20 ms poll tick.
+    const s = this.activeRender;
+    if (s) {
+      try {
+        call(s.client, 11, P.simple);
+        call(s.client, 12, P.simple);
+      } catch {}
+    }
+    for (const wake of [...this.renderWakes]) wake();
+    this.renderWakes.clear();
   }
   async close() {
     this.stopPlayback();

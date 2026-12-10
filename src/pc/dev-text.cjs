@@ -145,6 +145,9 @@ function isAcronymPiece(rawPiece, lex) {
 
   // Lowercase / mixed-case pieces that exist in the main lexicon are real words.
   if (inMainLexicon(lower, lex)) return false;
+  // The -s form of a known word of 3 or more letters (gets, wants, fonts, apps): the word list lacks many of them. Not for
+  // abbreviations (cpus, urls, apis), whose roots are not in the word list, nor 2-letter roots (ids, dbs).
+  if (lower.length >= 4 && lower.endsWith('s') && lex.gold.has(lower.slice(0, -1))) return false;
 
   // No vowels at all (http, pcm, tts, src, pc, cjs, ps, rc, grpc, hf, sql, db, ts, py, yml, ...).
   if (vowels === 0) return true;

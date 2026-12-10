@@ -225,6 +225,19 @@ class NativeSpeechEngine {
     if (this.pendingSamples > 16000 * 32) throw Error('Speech processing fell behind. Capture stopped.');
     this.workers['asr-manual'].child.send({ type: 'audio', epoch: this.epoch, captureId: id, samples: samples.buffer });
   }
+  playbackGate(id, active, { bargeIn = false, prerollSeconds } = {}) {
+    if (this.capture?.id !== id) return;
+    const child = this.workers['asr-manual']?.child;
+    if (child?.connected)
+      child.send({
+        type: 'playback-gate',
+        epoch: this.epoch,
+        captureId: id,
+        active: active === true,
+        bargeIn: bargeIn === true,
+        ...(Number.isFinite(prerollSeconds) ? { prerollSeconds } : {})
+      });
+  }
   end(id) {
     if (this.capture?.id === id)
       this.workers['asr-manual'].child.send({ type: 'capture-close', epoch: this.epoch, captureId: id });
@@ -254,7 +267,7 @@ class NativeSpeechEngine {
   // maxChunkSamples: optional WAV chunk size cap (Infinity avoids redundant slicing/rejoining in PcController).
   async synthesize(
     text,
-    { onChunk, isCancelled = () => false, partLimit = 40, maxChunkSamples = 48000, normalize, tts } = {}
+    { onChunk, onSpoken, isCancelled = () => false, partLimit = 40, maxChunkSamples = 48000, normalize, tts } = {}
   ) {
     const ttsCfg = tts ? ttsSettings.resolve({ ...this.tts, ...tts }) : this.tts;
     const prepared = ttsCfg.pronunciations ? ttsSettings.applyPronunciations(text, ttsCfg.pronunciations) : text;
@@ -275,6 +288,9 @@ class NativeSpeechEngine {
       while (this.normalized.size > 100) this.normalized.delete(this.normalized.keys().next().value);
     }
     if (isCancelled()) return [];
+    try {
+      onSpoken?.(spoken);
+    } catch {}
     if (this.synthesizer) return this.synthesizer.synthesize(spoken);
     const cachePrefix = ttsSettings.cacheKeyPrefix(ttsCfg) + '\0';
     const child = await this.worker('tts');

@@ -2,6 +2,25 @@
 
 What changed in each version of Confab, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the dates of each release's commit.
 
+## [1.0.1] - 2026-12-11
+
+### Added
+
+- **Speaker mode (prevent echo)** in the tray's **Read-aloud** menu (`"speakerMode": true` in `settings.json`). Keeps voice barge-in off while replies play on speakers (badge shows **♪ Speaking — muted**, with mic mute/unmute locked during read-aloud) so replies finish cleanly with zero echo loops, false cutoffs, or garbled words; earphones stay full-duplex when off.
+
+### Changed
+
+- Pressing **Cancel (`Ctrl+Shift+0`)** in voice mode while a reply is being prepared or read aloud now stops only the read-aloud and keeps voice mode open; pressing Cancel when not speaking still ends voice mode.
+
+### Fixed
+
+- Voice mode on laptop speakers no longer dictates its own read-aloud into the next turn. Capture transcription is now gated while a reply is playing (plus a short acoustic tail after playback drains), while barge-in stays active and replays a short pre-roll when you speak up to interrupt. Echo delay calibration now handles delays up to 1 s with actual WASAPI render-start timestamps, and echo word-filtering compares against post-normalization spoken text without bypassing echo drops on false loudness spikes.
+- Voice mode speech pickup no longer requires shouting after long prompts or right after a reply finishes: pitched user speech no longer inflates the room background noise floor, phantom post-playback echo state clears once the playback gate opens, barge-in stops discard open calibration so interrupting speech never inflates echo gain, and turn loudness thresholds are eased.
+- Voice mode on speakers no longer gets stuck in false self-interrupt / resume echo loops or mixes active reply audio into your words: when `SelfEcho` detects unreliable/leaking speaker echo (low correlation with real mic lift), voice barge-in is automatically disabled during playback so replies finish cleanly; on clean linear speakers, barge-in cuts WASAPI hardware playback immediately, plays a soft tick, discards 250 ms of overlapping audio without auto-resuming, and opens cleanly in silence. Earphones and headphones stay full-duplex with pre-roll preserved.
+- Quiet room noise and non-speech sounds (like yawns) no longer trigger zero-duration hotword hallucinations (such as `"Claude Claude Claude …"` or a standalone guessed `"Claude."`) in Parakeet TDT: zero-duration low-confidence hotword emissions from `modified_beam_search` are stripped at the decoder while preserving real single-word and repeated speech.
+- Voice mode no longer warns **Focus moved** right after your first message in a new session. Agent apps such as Claude Code and Antigravity move the cursor to a new message box when a session starts; voice mode now follows a move the app makes by itself. A move you make yourself, with a click or a key, still shows the warning, as does a move to another app or to another kind of box.
+- Read-aloud no longer spells out common plural words (such as `gets`, `wants`, `fonts`, `apps`) letter-by-letter as acronyms.
+
 ## [1.0.0] - 2026-12-09
 
 The first release with voice mode: talk with your agent hands-free, like a voice assistant. Click into the agent's message box and press **Ctrl+Shift+6**; see [Voice mode](README.md#voice-mode) in the README.

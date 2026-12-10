@@ -69,6 +69,7 @@ test(
         'Off',
         '',
         'Read full reply',
+        'Speaker mode (prevent echo)',
         'Replay last reply',
         'Resume stopped reply',
         '',
@@ -76,7 +77,7 @@ test(
         'Speed (1×)'
       ]);
       assert.equal(state(readSub, 18, 0) & 3, 0, 'Voice dialog item is enabled');
-      const speedSub = subMenu(readSub, 8);
+      const speedSub = subMenu(readSub, 9);
       assert.deepEqual(labels(speedSub), ['0.5×', '0.75×', '1×', '1.25×', '1.5×', '1.75×', '2×']);
       assert.equal(state(speedSub, 202, 0) & 8, 8, 'default speed 1x is checked');
       assert.equal(state(speedSub, 202, 0) & 0x200, 0x200, 'speeds are radio items');
@@ -103,6 +104,7 @@ test(
       assert.equal(state(menu, 7, 0) & 8, 8, 'status badge is on by default');
       assert.equal(state(menu, 12, 0) & 8, 8, 'automatic update check is on by default');
       assert.equal(state(menu, 11, 0) & 8, 0, 'full reply is off by default');
+      assert.equal(state(menu, 23, 0) & 8, 0, 'speaker mode is off by default');
       assert.equal(state(menu, 5, 0), 0xffffffff, 'no All replies item');
       assert.equal(state(menu, 4, 0) & 8, 0);
       assert.equal(state(menu, 6, 0) & 8, 8, 'Off is checked');
@@ -117,6 +119,7 @@ test(
       models: 'loaded',
       readMode: 'talkback',
       fullReply: true,
+      speakerMode: true,
       tts: { voice: 'cori', sid: 0, speed: 1.5, silenceScale: 0.2 },
       checkUpdates: false,
       updateAvailable: { version: '0.9.0', url: 'https://github.com/SwapnilAKale/Confab/releases/tag/v0.9.0' }
@@ -125,12 +128,13 @@ test(
     try {
       assert.equal(label(full, 2), 'Read-aloud (Talk-back)');
       const readFull = subMenu(full, 2);
-      assert.equal(label(readFull, 7), 'Voice (Cori)…');
-      assert.equal(label(readFull, 8), 'Speed (1.5×)');
-      assert.equal(state(subMenu(readFull, 8), 204, 0) & 8, 8, 'selected speed 1.5x is checked');
+      assert.equal(label(readFull, 8), 'Voice (Cori)…');
+      assert.equal(label(readFull, 9), 'Speed (1.5×)');
+      assert.equal(state(subMenu(readFull, 9), 204, 0) & 8, 8, 'selected speed 1.5x is checked');
       assert.equal(label(full, 9), 'Updates (v0.9.0 available)');
       assert.equal(label(subMenu(full, 9), 0), 'Restart to update (v0.9.0)');
       assert.equal(state(full, 11, 0) & 8, 8, 'full reply is checked when on');
+      assert.equal(state(full, 23, 0) & 8, 8, 'speaker mode is checked when on');
       assert.equal(state(full, 12, 0) & 8, 0, 'automatic update check is unchecked when off');
       assert.equal(state(full, 13, 0) & 3, 0, 'Restart to update is enabled when an update is available');
     } finally {

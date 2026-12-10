@@ -150,6 +150,7 @@ async function run(
       updating,
       updateAvailable: updates?.available || null,
       fullReply: settings.fullReply,
+      speakerMode: settings.speakerMode,
       talkback: gate.status().pending,
       hotkeys: input?.hotkeys
         ? Object.fromEntries(Object.entries(input.hotkeys).map(([action, key]) => [action, key.label]))
@@ -305,6 +306,10 @@ async function run(
       settings.fullReply = !settings.fullReply;
       controller.spoken = spokenLimits();
       changed = 'fullReply';
+    } else if (action === 'speakerMode') {
+      settings.speakerMode = !settings.speakerMode;
+      controller.setSpeakerMode(settings.speakerMode);
+      changed = 'speakerMode';
     } else if (action.startsWith('voice:')) {
       settings.tts = ttsSettings.resolve({ ...latestTts(), voice: action.slice(6) });
       engine.setTts?.(settings.tts);
@@ -359,6 +364,7 @@ async function run(
       lazy: true,
       spoken: spokenLimits(),
       bargeIn: settings.voiceInterrupt !== false,
+      speakerMode: settings.speakerMode === true,
       onTalkback: text => gate.dictated(text),
       onDisarm: () => gate.disarm(),
       saveDraft: text => {

@@ -35,7 +35,14 @@ function createSegmenter(modelRoot, settings = require('./vad-settings.cjs').res
   const input = new PcmWindow();
   let deliveredEnd = 0,
     nextId = 0,
-    openSince = null;
+    openSince = null,
+    vadOffset = 0,
+    gated = false,
+    gateStart = 0;
+  function acceptSamples(detector, samples) {
+    for (let i = 0; i < samples.length; i += 512)
+      detector.acceptWaveform(samples.subarray(i, Math.min(i + 512, samples.length)));
+  }
   function drain() {
     const events = [];
     // The strict detector's segments are not needed: only whether it hears speech now.
@@ -43,11 +50,19 @@ function createSegmenter(modelRoot, settings = require('./vad-settings.cjs').res
     while (!vad.isEmpty()) {
       const f = vad.front(false);
       vad.pop();
-      const nativeStart = f.start,
-        end = Math.min(input.end, f.start + f.samples.length);
-      if (end <= deliveredEnd) continue;
+      const nativeStart = vadOffset + f.start,
+        cap = gated ? Math.min(input.end, gateStart) : input.end,
+        end = Math.min(cap, nativeStart + f.samples.length);
+      if (end <= deliveredEnd) {
+        openSince = null;
+        continue;
+      }
       // Keep audio from before the detected start, but never audio already given to the previous segment.
       const begin = Math.max(input.start, deliveredEnd, nativeStart - pre);
+      if (end <= begin) {
+        openSince = null;
+        continue;
+      }
       deliveredEnd = end;
       events.push({
         type: 'segment',
@@ -61,6 +76,20 @@ function createSegmenter(modelRoot, settings = require('./vad-settings.cjs').res
         }
       });
       openSince = null;
+    }
+    if (gated) {
+      // While playback is gated, capture VAD receives silence so reply echo never opens a turn.
+      // The strict detector still monitors live audio and emits gated activity so barge-in can trigger.
+      if (strict && strict.isDetected()) {
+        events.push({
+          type: 'activity',
+          utteranceId: 'gate',
+          timing: { start: Math.max(input.start, gateStart) / RATE, end: input.end / RATE },
+          strong: true,
+          gated: true
+        });
+      }
+      return events;
     }
     // sherpa reports a segment's start only when it ends: while speech goes on, report activity from an estimate.
     if (vad.isDetected()) {
@@ -78,9 +107,37 @@ function createSegmenter(modelRoot, settings = require('./vad-settings.cjs').res
   return {
     push(samples) {
       input.push(samples);
-      vad.acceptWaveform(samples);
-      strict?.acceptWaveform(samples);
+      acceptSamples(vad, gated ? new Float32Array(samples.length) : samples);
+      if (strict) acceptSamples(strict, samples);
       return drain();
+    },
+    // Gates capture VAD off during reply playback while keeping the sample timeline and strict barge-in detector live.
+    // On normal un-gate, deliveredEnd advances to input.end so pre-speech cannot reach back into the reply's tail.
+    // On barge-in un-gate, capture VAD resets at replayStart and replays the pre-roll from PcmWindow with exact offsets.
+    setGate(active, { bargeIn = false, prerollSeconds = 0.7 } = {}) {
+      const next = active === true;
+      if (next === gated) return [];
+      if (next) {
+        gated = true;
+        gateStart = input.end;
+        openSince = null;
+        return [];
+      }
+      gated = false;
+      openSince = null;
+      if (!bargeIn) {
+        deliveredEnd = Math.max(deliveredEnd, input.end);
+        vad.reset();
+        vadOffset = input.end;
+        return [{ type: 'gate-open' }];
+      }
+      const preroll = Number.isFinite(prerollSeconds) && prerollSeconds > 0 ? Math.round(prerollSeconds * RATE) : 0,
+        replayStart = Math.max(input.start, deliveredEnd, gateStart, input.end - preroll);
+      deliveredEnd = Math.max(deliveredEnd, replayStart);
+      vad.reset();
+      vadOffset = replayStart;
+      if (replayStart < input.end) acceptSamples(vad, input.slice(replayStart, input.end));
+      return [{ type: 'gate-open' }, ...drain()];
     },
     flush() {
       vad.flush();
@@ -94,6 +151,9 @@ function createSegmenter(modelRoot, settings = require('./vad-settings.cjs').res
       deliveredEnd = 0;
       nextId = 0;
       openSince = null;
+      vadOffset = 0;
+      gated = false;
+      gateStart = 0;
     },
     close() {
       vad = null;

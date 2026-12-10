@@ -3,7 +3,7 @@
 // delay a room gives it, never counts as the user; a voice talking over it does.
 const { test } = require('node:test'),
   assert = require('node:assert/strict');
-const { SelfEcho, VoiceMeter, pitchStrength } = require('../src/pc/self-echo.cjs'),
+const { SelfEcho, VoiceMeter, pitchStrength, MAX_DELAY_MS, TAIL_MS } = require('../src/pc/self-echo.cjs'),
   { speech, cough, pcm16, rms, microphone } = require('./helpers/speech-sim.cjs');
 const OUT = 24000;
 // Plays a 10 s reply after 2 s of quiet room; returns the first time (s after the reply starts) the meter says
@@ -182,7 +182,11 @@ test('playback stopped: output that never played is not expected back; after the
   now = 1000;
   selfEcho.stop();
   assert.ok(selfEcho.end <= 1000, 'queued output is dropped');
-  assert.equal(selfEcho.sounding(1000 + 480 + 300 + 1), false, 'no echo expected after the delay and tail');
+  assert.equal(
+    selfEcho.sounding(1000 + MAX_DELAY_MS + TAIL_MS + 1),
+    false,
+    'no echo expected after the delay and tail'
+  );
 });
 
 test('before anything is learnt, sound during playback is not taken for the user', () => {
@@ -306,4 +310,267 @@ test('a cough that starts with a voiced grunt does not stop the reply: speech-li
       });
       assert.ok(spoken.first !== null && spoken.first >= 4, `0.6 s of speech interrupts (gain ${gain}, seed ${seed})`);
     }
+});
+
+test('long echo delays (600-850 ms, beyond the former 480 ms limit) are learnt and never self-interrupt', () => {
+  for (const delayMs of [520, 650, 850])
+    for (const seed of [1, 4, 7]) {
+      const r = run({ gain: 0.6, delayMs, seed });
+      assert.equal(r.first, null, `delay ${delayMs} ms, seed ${seed}: not the user`);
+      assert.equal(r.learnt.learnt, true);
+      assert.ok(Math.abs(r.learnt.delayMs - delayMs) <= 80, `delay ${delayMs} ms learnt as ${r.learnt.delayMs} ms`);
+    }
+});
+
+test('shiftReply realigns output and calibration when WASAPI starts rendering late', () => {
+  let now = 100000;
+  const selfEcho = new SelfEcho({ clock: () => now }),
+    meter = new VoiceMeter({ selfEcho });
+  const feed = mic => {
+    let first = null;
+    for (let i = 0; i < mic.length; i += 320) {
+      now += 20;
+      meter.push(pcm16(mic.subarray(i, i + 320)), now);
+      if (first === null && meter.voiced()) first = i / 16000;
+    }
+    return first;
+  };
+  feed(microphone({ output: new Float32Array(1), outRate: OUT, seconds: 2, delayMs: 120, gain: 0.5, seed: 51 }));
+  const reply = speech(8, OUT, { seed: 4, pitch: 190, level: 0.3 });
+  // Main thread stamps reply at t=0, but speaker hardware actually starts 320 ms later (e.g. behind a tick cue).
+  selfEcho.startReply();
+  selfEcho.play(pcm16(reply), OUT);
+  selfEcho.shiftReply(320);
+  // Real echo arrives at 320 + 180 = 500 ms from main-thread stamp (180 ms after actual speaker start).
+  const first = feed(microphone({ output: reply, outRate: OUT, seconds: 8, delayMs: 500, gain: 0.6, seed: 9 }));
+  assert.equal(first, null, 'shifted echo never self-interrupts');
+  assert.equal(selfEcho.sure(), true);
+  assert.ok(Math.abs(selfEcho.delayMs - 180) <= 80, 'learnt true acoustic delay: ' + selfEcho.delayMs);
+});
+
+test('re-calibration ignores brief user-speech gain spikes (>3x), learns real 3x volume changes, and extends shifted delays in-reply', () => {
+  const playReply = (selfEcho, meter, clock, { delayMs, gain, seed, user = null, userAt = 0, seconds = 6 }) => {
+    const reply = speech(seconds, OUT, { seed, pitch: 190, level: 0.3 });
+    selfEcho.startReply();
+    selfEcho.play(pcm16(reply), OUT);
+    let interrupted = false;
+    const mic = microphone({ output: reply, outRate: OUT, seconds, delayMs, gain, user, userAt, seed: seed + 10 });
+    for (let i = 0; i < mic.length; i += 320) {
+      clock.tick(20);
+      meter.push(pcm16(mic.subarray(i, i + 320)), clock.now);
+      if (meter.voiced()) interrupted = true;
+    }
+    // Brief quiet pause between replies so previous echo finishes ringing.
+    for (let i = 0; i < 75; i++) {
+      clock.tick(20);
+      meter.push(Buffer.alloc(640), clock.now);
+    }
+    return interrupted;
+  };
+  // Device change: delay jumps from 120 ms to 650 ms between reply 1 and reply 2.
+  const clock = {
+    now: 100000,
+    tick(ms) {
+      this.now += ms;
+    }
+  };
+  const selfEcho = new SelfEcho({ clock: () => clock.now }),
+    meter = new VoiceMeter({ selfEcho });
+  // Quiet room first
+  for (let i = 0; i < 100; i++) {
+    clock.tick(20);
+    meter.push(Buffer.alloc(640), clock.now);
+  }
+  assert.equal(playReply(selfEcho, meter, clock, { delayMs: 120, gain: 0.5, seed: 2 }), false);
+  assert.equal(selfEcho.sure(), true);
+  // Second reply with shifted delay (120 -> 650 ms): short window extends to full 1.6 s on this same reply,
+  // re-learns 650 ms without self-interrupting, and stays ready for barge-in.
+  assert.equal(playReply(selfEcho, meter, clock, { delayMs: 650, gain: 0.5, seed: 3 }), false);
+  assert.equal(selfEcho.sure(), true, 'shifted reply extended and re-learnt on the same reply');
+  assert.ok(Math.abs(selfEcho.delayMs - 650) <= 80, 're-learnt shifted delay on reply 2: ' + selfEcho.delayMs);
+  // Third reply keeps tracking 650 ms cleanly with the shortened window.
+  assert.equal(playReply(selfEcho, meter, clock, { delayMs: 650, gain: 0.5, seed: 4 }), false);
+  assert.equal(selfEcho.sure(), true);
+  assert.ok(Math.abs(selfEcho.delayMs - 650) <= 80, 're-learnt shifted delay: ' + selfEcho.delayMs);
+  // Brief loud user spike (>3x known gain) covering < half of re-calibration frames does not inflate learnt gain.
+  const prevGain = selfEcho.gain;
+  const briefSpike = speech(0.25, 16000, { seed: 77, pitch: 125, level: 0.9 });
+  playReply(selfEcho, meter, clock, { delayMs: 650, gain: 0.5, seed: 6, user: briefSpike, userAt: 0.7 });
+  assert.ok(
+    selfEcho.gain <= prevGain * 1.5,
+    'brief >3x spike excluded from gain: ' + selfEcho.gain + ' vs ' + prevGain
+  );
+  // Turning volume up 3x between replies is learnt without self-interruption.
+  assert.equal(playReply(selfEcho, meter, clock, { delayMs: 650, gain: 1.5, seed: 5 }), false);
+  assert.equal(selfEcho.sure(), true);
+  assert.ok(selfEcho.gain >= 0.8, 'adapted to 3x higher volume: ' + selfEcho.gain);
+});
+
+test('long user speech does not pollute room background floor, and clearTail restores soft-voice pickup immediately', () => {
+  let now = 10000;
+  const selfEcho = new SelfEcho({ clock: () => now }),
+    meter = new VoiceMeter({ selfEcho });
+  const push = samples => {
+    for (let i = 0; i + 320 <= samples.length; i += 320) {
+      now += 20;
+      meter.push(pcm16(samples.subarray(i, i + 320)), now);
+    }
+  };
+  // 2 s of quiet room (~0.002 noise), then 6 s of loud continuous user speech (~0.08 RMS).
+  const quiet = microphone({
+    output: new Float32Array(1),
+    outRate: OUT,
+    seconds: 2,
+    delayMs: 0,
+    gain: 0,
+    noise: 0.002
+  });
+  push(quiet);
+  const floorBefore = meter.background();
+  const talk = speech(6, 16000, { seed: 21, pitch: 130, level: 1 });
+  const k = 0.08 / rms(talk);
+  push(
+    microphone({
+      output: new Float32Array(1),
+      outRate: OUT,
+      seconds: 6,
+      delayMs: 0,
+      gain: 0,
+      noise: 0.002,
+      user: talk.map(v => v * k),
+      userAt: 0
+    })
+  );
+  assert.ok(
+    meter.background() < floorBefore * 2,
+    'background floor stays near room noise after 6 s of speech: ' + meter.background() + ' vs ' + floorBefore
+  );
+  // After clearTail(), a soft reply right after playback counts as speech instead of being blocked by phantom echo.
+  const rep = speech(2, OUT, { seed: 3, pitch: 190, level: 0.3 });
+  selfEcho.startReply();
+  selfEcho.play(pcm16(rep), OUT);
+  selfEcho.clearTail();
+  assert.equal(selfEcho.sounding(now + 20), false);
+  const softStart = meter.seconds();
+  const soft = speech(0.5, 16000, { seed: 22, pitch: 130, level: 1 });
+  const ks = 0.01 / rms(soft);
+  push(
+    microphone({
+      output: new Float32Array(1),
+      outRate: OUT,
+      seconds: 0.8,
+      delayMs: 0,
+      gain: 0,
+      noise: 0.002,
+      user: soft.map(v => v * ks),
+      userAt: 0.05
+    })
+  );
+  assert.equal(
+    meter.spokeBetween(softStart, meter.seconds()),
+    true,
+    'soft answer picked up immediately after clearTail'
+  );
+});
+
+test('stop({ bargeIn }) during open calibration discards calibration and headphone switch drops gain', () => {
+  let now = 100000;
+  const selfEcho = new SelfEcho({ clock: () => now }),
+    meter = new VoiceMeter({ selfEcho });
+  const push = samples => {
+    let first = null;
+    for (let i = 0; i + 320 <= samples.length; i += 320) {
+      now += 20;
+      meter.push(pcm16(samples.subarray(i, i + 320)), now);
+      if (first === null && meter.voiced()) first = i / 16000;
+    }
+    return first;
+  };
+  const quiet = s => push(microphone({ output: new Float32Array(1), outRate: OUT, seconds: s, delayMs: 0, gain: 0 }));
+  quiet(2);
+  // Reply 1: learn echo cleanly (delay 180 ms, gain 0.5).
+  const r1 = speech(5, OUT, { seed: 1, pitch: 190, level: 0.3 });
+  selfEcho.startReply();
+  selfEcho.play(pcm16(r1), OUT);
+  assert.equal(push(microphone({ output: r1, outRate: OUT, seconds: 5, delayMs: 180, gain: 0.5, seed: 11 })), null);
+  assert.equal(selfEcho.sure(), true);
+  const learntGain = selfEcho.gain;
+  quiet(1.5);
+  // Reply 2: barge-in stop({ bargeIn: true }) during open calibration discards calibration instead of inflating gain.
+  const r2 = speech(5, OUT, { seed: 3, pitch: 190, level: 0.3 });
+  selfEcho.startReply();
+  selfEcho.play(pcm16(r2), OUT);
+  const loudWord = speech(0.5, 16000, { seed: 33, pitch: 120, level: 1 });
+  const kl = 0.25 / rms(loudWord);
+  const mic2 = microphone({
+    output: r2,
+    outRate: OUT,
+    seconds: 0.7,
+    delayMs: 180,
+    gain: 0.5,
+    user: loudWord.map(v => v * kl),
+    userAt: 0.15,
+    seed: 13
+  });
+  push(mic2);
+  assert.ok(selfEcho.calibration !== null, 'calibration still open mid-opening');
+  selfEcho.stop({ bargeIn: true });
+  assert.equal(selfEcho.calibration, null);
+  assert.equal(selfEcho.gain, learntGain, 'barge-in stop did not calibrate on user speech');
+  quiet(1.5);
+  // Reply 3: user switches from speakers to headphones (gain 0) -> gain drops near zero so soft barge-in works.
+  const r3 = speech(5, OUT, { seed: 4, pitch: 190, level: 0.3 });
+  selfEcho.startReply();
+  selfEcho.play(pcm16(r3), OUT);
+  assert.equal(push(microphone({ output: r3, outRate: OUT, seconds: 5, delayMs: 180, gain: 0, seed: 14 })), null);
+  assert.ok(selfEcho.gain < 0.1, 'headphone switch dropped gain near zero: ' + selfEcho.gain);
+  assert.equal(selfEcho.sure(), false);
+});
+
+test('hasSpeakerEcho distinguishes speakers from earphones in quiet and noisy rooms, and updates on device switch', () => {
+  const simulate = (gain, noise, seed = 3) => {
+    let now = 200000;
+    const selfEcho = new SelfEcho({ clock: () => now }),
+      meter = new VoiceMeter({ selfEcho });
+    const push = samples => {
+      for (let i = 0; i + 320 <= samples.length; i += 320) meter.push(pcm16(samples.subarray(i, i + 320)), (now += 20));
+    };
+    push(microphone({ output: new Float32Array(1), outRate: OUT, seconds: 2, delayMs: 0, gain: 0, noise, seed }));
+    const reply = speech(5, OUT, { seed, pitch: 190, level: 0.3 });
+    selfEcho.startReply();
+    selfEcho.play(pcm16(reply), OUT);
+    push(microphone({ output: reply, outRate: OUT, seconds: 5, delayMs: 140, gain, noise, seed: seed + 20 }));
+    return { selfEcho, meter, push, now: () => now };
+  };
+  assert.equal(simulate(0.5, 0.002).selfEcho.hasSpeakerEcho(), true, 'normal speakers detected');
+  assert.equal(simulate(0.1, 0.006).selfEcho.hasSpeakerEcho(), true, 'moderate speakers in noisy room detected');
+  for (const noise of [0.002, 0.015, 0.03]) {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const { selfEcho } = simulate(0, noise, seed);
+      assert.equal(
+        selfEcho.hasSpeakerEcho(),
+        false,
+        `earphones (gain 0) in noise ${noise}, seed ${seed}: not speaker echo (${JSON.stringify(selfEcho.status())})`
+      );
+    }
+  }
+  // Switching from speakers to earphones mid-session clears speakerEcho on the next reply.
+  let now = 300000;
+  const selfEcho = new SelfEcho({ clock: () => now }),
+    meter = new VoiceMeter({ selfEcho });
+  const push = samples => {
+    for (let i = 0; i + 320 <= samples.length; i += 320) meter.push(pcm16(samples.subarray(i, i + 320)), (now += 20));
+  };
+  push(microphone({ output: new Float32Array(1), outRate: OUT, seconds: 2, delayMs: 0, gain: 0, noise: 0.003 }));
+  const r1 = speech(5, OUT, { seed: 6, pitch: 190, level: 0.3 });
+  selfEcho.startReply();
+  selfEcho.play(pcm16(r1), OUT);
+  push(microphone({ output: r1, outRate: OUT, seconds: 5, delayMs: 160, gain: 0.5, noise: 0.003, seed: 16 }));
+  assert.equal(selfEcho.hasSpeakerEcho(), true, 'speakers detected on reply 1');
+  push(microphone({ output: new Float32Array(1), outRate: OUT, seconds: 2, delayMs: 0, gain: 0, noise: 0.003 }));
+  const r2 = speech(5, OUT, { seed: 7, pitch: 190, level: 0.3 });
+  selfEcho.startReply();
+  selfEcho.play(pcm16(r2), OUT);
+  push(microphone({ output: r2, outRate: OUT, seconds: 5, delayMs: 160, gain: 0, noise: 0.003, seed: 17 }));
+  assert.equal(selfEcho.hasSpeakerEcho(), false, 'switching to earphones clears speakerEcho');
 });

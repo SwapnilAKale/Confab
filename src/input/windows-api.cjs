@@ -144,6 +144,18 @@ function createWindowsApi() {
       }
       return { ctrl: down(0x11), shift: down(0x10), other };
     },
+    // Voice mode: whether the user pressed a mouse button, or a key that can move focus (Tab, Esc, Ctrl, Alt, the Windows
+    // and menu keys, F1-F24), now or since the last call. Only that yes or no is kept: which key is never read or kept,
+    // and keys that type text are not sampled.
+    userInput() {
+      const down = key => (keyState(key) & 0x8001) !== 0;
+      let mouse = false,
+        keys = false;
+      for (const key of [0x01, 0x02, 0x04, 0x05, 0x06]) if (down(key)) mouse = true;
+      for (const key of [0x09, 0x1b, 0x11, 0x12, 0x5b, 0x5c, 0x5d]) if (down(key)) keys = true;
+      for (let key = 0x70; key <= 0x87; key++) if (down(key)) keys = true;
+      return { mouse, keys };
+    },
     registerHotkeys(definitions) {
       return Object.values(definitions).map(({ vk, modifiers, off }, i) => {
         if (off) return true;

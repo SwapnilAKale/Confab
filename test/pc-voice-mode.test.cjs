@@ -18,6 +18,7 @@ function voiceController(
     insertResult = { status: 'inserted', submitted: true, reason: 'enter_queued', clipboardRestored: true },
     voiceIdleMs,
     bargeIn,
+    speakerMode,
     clock
   } = {}
 ) {
@@ -112,6 +113,7 @@ function voiceController(
     clearDraft() {},
     ...(voiceIdleMs ? { voiceIdleMs } : {}),
     ...(bargeIn !== undefined ? { bargeIn } : {}),
+    ...(speakerMode !== undefined ? { speakerMode } : {}),
     ...(clock ? { clock } : {})
   });
   t.after(() => c.close());
@@ -224,7 +226,7 @@ test('the badge waits for speech, says listening while it hears the user, and wa
   assert.match(describe({ name: 'voice-listening' }).label, /listening/);
   const activity = () => state.emit({ type: 'activity', utteranceId: 'a', timing: { start: 0, end: 1 } });
   // The detector reports speech for a faint voice and a cough: still waiting.
-  feed(state, [...tone(2, 0.002), ...tone(1, 0.01), ...coughChunks()], activity);
+  feed(state, [...tone(2, 0.002), ...tone(1, 0.006), ...coughChunks()], activity);
   assert.equal(c.badgeState().name, 'voice', 'too quiet, or not a voice');
   const from = c.capture.samples / 16000;
   feed(state, tone(1, 0.08), activity);
@@ -267,7 +269,7 @@ test('words recognised in a sound too quiet to be the user are not sent', async 
   const { c, state, input } = voiceController(t);
   await c.ready();
   await startVoice(c, input);
-  feed(state, [...tone(2, 0.002), ...tone(1, 0.01), ...tone(1.2, 0.002)]);
+  feed(state, [...tone(2, 0.002), ...tone(1, 0.006), ...tone(1.2, 0.002)]);
   state.emit(turn('thank you', 1.5, 3));
   await wait(10);
   assert.deepEqual(state.inserts, []);
@@ -1174,8 +1176,9 @@ test('voice mode starts a reply with a short first piece: at most 30 characters 
   assert.deepEqual(voiceUnits(''), []);
 });
 
-// The real focus watch of the input layer, with a fake window and box whose identity the test changes.
-async function focusRig(t) {
+// The real focus watch of the input layer, with a fake window and box whose identity the test changes. With
+// `userInput`, the user's mouse buttons and focus-moving keys are sampled too (press() is one of them).
+async function focusRig(t, { userInput = false } = {}) {
   const box = {
     status: 'editable',
     window: 'w',
@@ -1184,8 +1187,18 @@ async function focusRig(t) {
     documentId: 'd1',
     documentName: 'New chat - Claude'
   };
-  let foreground = 'w';
+  let foreground = 'w',
+    pressed = { mouse: false, keys: false };
   const api = {
+    ...(userInput
+      ? {
+          userInput: () => {
+            const sample = pressed;
+            pressed = { mouse: false, keys: false };
+            return sample;
+          }
+        }
+      : {}),
     foreground: () => foreground,
     unlocked: () => true,
     keysDown: () => false,
@@ -1206,6 +1219,9 @@ async function focusRig(t) {
     focus,
     setForeground: w => {
       foreground = w;
+    },
+    press: (kind = 'mouse') => {
+      pressed = { mouse: kind === 'mouse', keys: kind === 'keys' };
     },
     settle: () => wait(500)
   };
@@ -1268,6 +1284,65 @@ test('focus watch, voice mode: the app naming the chat after a send is the same 
   setForeground('x');
   await settle();
   assert.equal(focus.at(-1), false, 'another window right after a send: Focus moved');
+});
+
+test('focus watch, voice mode: focus the app moved by itself is followed; focus the user moved, or into another kind of box, is not', async t => {
+  const { input, box, focus, setForeground, settle, press } = await focusRig(t, { userInput: true });
+  await input.hotkey(5);
+  await settle();
+  assert.deepEqual(focus, []);
+  // A new chat after its first message: the app opens the conversation with a new message box, page and title.
+  Object.assign(box, { runtimeId: 'rebuilt', documentId: 'd2', documentName: 'Weather today - Claude' });
+  await settle();
+  assert.deepEqual(focus, [], 'followed: no warning');
+  assert.equal(input.target.runtimeId, 'rebuilt');
+  assert.deepEqual(input.target.document, { id: 'd2', name: 'Weather today - Claude' });
+  assert.equal(input.lastFocusChange.followed, true);
+  // Focus on nothing editable for a moment while the app rebuilds, then the new box.
+  Object.assign(box, { status: 'rejected', reason: 'no-editable-pattern' });
+  await settle();
+  assert.deepEqual(focus, [false], 'nothing to type into yet');
+  Object.assign(box, { status: 'editable', runtimeId: 'again' });
+  delete box.reason;
+  await settle();
+  assert.deepEqual(focus, [false, true], 'then followed into the new box');
+  // The user clicks, and focus is in another box: not followed.
+  press('mouse');
+  await wait(60);
+  box.runtimeId = 'clicked';
+  await settle();
+  assert.deepEqual(focus, [false, true, false], 'a click: Focus moved');
+  assert.equal(input.target.runtimeId, 'again');
+  box.runtimeId = 'again';
+  await settle();
+  assert.deepEqual(focus, [false, true, false, true], 'back in the box');
+  // A focus-moving key (Ctrl+Tab, Alt+Tab, Tab) is the user too.
+  press('keys');
+  await wait(60);
+  box.runtimeId = 'tabbed';
+  await settle();
+  assert.equal(focus.at(-1), false, 'a key: Focus moved');
+  box.runtimeId = 'again';
+  await settle();
+  assert.equal(focus.at(-1), true);
+  // Never followed by itself: another kind of box (a dialog's, a search box), a terminal input, another window.
+  Object.assign(box, { runtimeId: 'search', className: 'search-input' });
+  await settle();
+  assert.equal(focus.at(-1), false, 'another kind of box');
+  Object.assign(box, { runtimeId: 'again', className: undefined });
+  await settle();
+  assert.equal(focus.at(-1), true);
+  Object.assign(box, { runtimeId: 'terminal', unreadable: true });
+  await settle();
+  assert.equal(focus.at(-1), false, 'a terminal input');
+  Object.assign(box, { runtimeId: 'again', unreadable: undefined });
+  await settle();
+  assert.equal(focus.at(-1), true);
+  setForeground('x');
+  await settle();
+  assert.equal(focus.at(-1), false, 'another window');
+  assert.equal(input.lastFocusChange.difference, 'window');
+  assert.equal(input.lastFocusChange.followed, false);
 });
 
 test('mute tap: Ctrl+Shift pressed and released on their own is a tap; with any other key, held long, or one alone it is not', () => {
@@ -1670,4 +1745,464 @@ test('ending voice mode while a stopped reply waits: it never goes on', async t 
   await wait(2700);
   assert.equal(state.synth.length, before);
   assert.equal(c.status().metrics.resumed || 0, 0);
+});
+
+test('playback gate (1B): closes during playback + acoustic tail, drops non-interrupting turns, and opens early with pre-roll on barge-in or tail speech', async t => {
+  const { wave } = require('../src/service/native-engine.cjs');
+  const { c, state, input } = voiceController(t);
+  const gates = [];
+  let releaseStream = null;
+  c.engine.playbackGate = (id, active, opts) => gates.push({ active, ...(opts || {}) });
+  c.engine.synthesize = async (text, { onChunk, onSpoken }) => {
+    state.synth.push(text);
+    onSpoken?.(text);
+    onChunk(wave(new Float32Array(2400), 24000));
+    return [];
+  };
+  c.audio.stream = () => ({
+    write() {},
+    end: () => new Promise(r => (releaseStream = r))
+  });
+  await c.ready();
+  await startVoice(c, input);
+  feed(state, tone(2, 0.002));
+  // 1) Normal playback: gate closes on begin(), stays closed through drain + 400 ms tail, then opens with bargeIn: false.
+  c.reply('Short reply.');
+  while (c.lastSpeech?.state !== 'playing') await wait(5);
+  assert.equal(c.status().voice.playbackGated, true);
+  assert.deepEqual(gates, [{ active: true }]);
+  // A non-interrupting turn falling inside the closed gate span is dropped.
+  feed(state, tone(1, 0.002));
+  state.emit(turn('Short reply.', 2.1, 2.9));
+  await wait(10);
+  assert.deepEqual(state.inserts, [], 'non-interrupting turn inside closed gate is dropped');
+  releaseStream();
+  await c.speech;
+  assert.equal(c.status().voice.playbackGated, true, 'gate stays closed during acoustic tail');
+  await wait(450);
+  assert.equal(c.status().voice.playbackGated, false, 'gate opens after acoustic tail');
+  assert.deepEqual(gates.at(-1), { active: false, bargeIn: false });
+  // Speech after the gate opens goes through cleanly.
+  state.emit(turn('Now send my next prompt', 4, 5));
+  await wait(10);
+  assert.deepEqual(
+    state.inserts.map(i => i.text),
+    ['Now send my next prompt']
+  );
+
+  // 2) Barge-in while playing: opens gate immediately with bargeIn: true and pre-roll; stream resolving afterwards does not re-close/re-schedule.
+  gates.length = 0;
+  c.reply('Another reply that gets interrupted.');
+  while (c.lastSpeech?.state !== 'playing') await wait(5);
+  // Advance past the initial SelfEcho calibration window (simulating speech after calibration finished).
+  c.selfEcho.calibration = null;
+  c.selfEcho.gain = 0;
+  c.selfEcho.delayMs = 0;
+  assert.equal(c.status().voice.playbackGated, true);
+  let resolveCancelled = releaseStream;
+  feed(state, tone(0.6, 0.08), () =>
+    state.emit({ type: 'activity', utteranceId: 'gate', timing: { start: 3, end: 3.6 }, strong: true, gated: true })
+  );
+  assert.equal(c.status().voice.playbackGated, false, 'barge-in opens gate immediately');
+  assert.equal(gates.at(-1).active, false);
+  assert.equal(gates.at(-1).bargeIn, true);
+  assert.ok(gates.at(-1).prerollSeconds >= 0.45 && gates.at(-1).prerollSeconds <= 1.0);
+  const countAfterBarge = gates.length;
+  resolveCancelled();
+  await c.speech;
+  await wait(450);
+  assert.equal(gates.length, countAfterBarge, 'cancelled playback finishing does not re-emit gate open');
+
+  // 3) User speaks up during the 400 ms post-playback acoustic tail: gate opens immediately with pre-roll without counting as an interruption.
+  gates.length = 0;
+  feed(state, tone(1, 0.002));
+  const interruptionsBefore = c.status().metrics.interruptions;
+  c.reply('Tail test reply.');
+  while (c.lastSpeech?.state !== 'playing') await wait(5);
+  c.selfEcho.calibration = null;
+  releaseStream();
+  await c.speech;
+  assert.equal(c.status().voice.playbackGated, true, 'still in acoustic tail');
+  feed(state, tone(0.6, 0.08), () =>
+    state.emit({ type: 'activity', utteranceId: 'gate', timing: { start: 5, end: 5.6 }, strong: true, gated: true })
+  );
+  assert.equal(c.status().voice.playbackGated, false, 'speaking during tail opens gate early');
+  assert.equal(gates.at(-1).bargeIn, true);
+  assert.equal(
+    c.status().metrics.interruptions,
+    interruptionsBefore,
+    'not counted as an interruption after completion'
+  );
+});
+
+test('Fix 3: onSpoken matches normalized words, onStart shifts playback timing, tail echo with unknown delay is caught, and false talkedFrom or timing drift cannot bypass echo dropping', async t => {
+  const { wave } = require('../src/service/native-engine.cjs');
+  let now = 1e6;
+  const { c, state, input } = voiceController(t, { echoCancel: false, clock: () => now });
+  let triggerOnStart = null,
+    releaseStream = null;
+  c.engine.synthesize = async (text, { onChunk, onSpoken }) => {
+    state.synth.push(text);
+    onSpoken?.('version one point zero is at fifty percent now');
+    onChunk(wave(new Float32Array(24000 * 4), 24000));
+    return [];
+  };
+  c.audio.stream = (rate, { onStart } = {}) => {
+    triggerOnStart = onStart;
+    return {
+      write() {},
+      end: () => new Promise(r => (releaseStream = r))
+    };
+  };
+  await c.ready();
+  await startVoice(c, input);
+  const sent = async event => {
+    const n = state.inserts.length;
+    state.emit(event);
+    await wait(10);
+    return state.inserts[n]?.text ?? null;
+  };
+  // onSpoken + onStart shift: raw unit is "v1.0 is at 50% now", spoken is normalized, and WASAPI starts 350 ms late.
+  c.reply('v1.0 is at 50% now');
+  while (c.lastSpeech?.state !== 'playing') await wait(5);
+  const markBefore = c.read.at(-1).marks[0].at;
+  triggerOnStart(now + 350);
+  assert.equal(c.read.at(-1).marks[0].at, markBefore + 350, 'onStart shifts entry.marks forward');
+  releaseStream();
+  await c.speech;
+  // Wait for gate tail to finish so we directly test ownWords() backstop too.
+  await wait(450);
+  assert.equal(
+    await sent(heardTurn(spread('version one point zero is at fifty percent now', 0.5, 4.3), 0.4, 4.6)),
+    null,
+    'normalized spoken words are matched and dropped as echo'
+  );
+  // Tail echo at 460 ms delay when selfEcho.sure() is false: still caught (reply ended at 4.35 s, last word echoes at 4.75 s).
+  assert.equal(c.selfEcho.sure(), false);
+  assert.equal(
+    await sent(
+      heardTurn(
+        [
+          ['percent', 4.45],
+          ['now', 4.75]
+        ],
+        4.4,
+        4.9
+      )
+    ),
+    null,
+    'tail echo at ~460 ms delay is still dropped when echo delay is unknown'
+  );
+  // False talkedFrom spike during known echo cannot bypass echo dropping via `if (from !== null) return own`.
+  const longText =
+    'the deployment completed successfully and every background service restarted without any errors today';
+  c.read = [readAloud(c, longText, 10, 18)];
+  c.capture.meter.talkedFrom = () => 10.5;
+  c.capture.meter.knownEcho = () => true;
+  assert.equal(
+    await sent(heardTurn(spread(longText, 10.4, 18.2), 10.2, 18.4)),
+    null,
+    'verbatim read-aloud echo is still dropped even when a false talkedFrom spike fired'
+  );
+  // Long-unit proportional timing drift (> 1 s off local word timestamps): ordered spoken-overlap backstop drops it.
+  c.capture.meter.talkedFrom = () => null;
+  c.capture.meter.knownEcho = () => false;
+  assert.equal(
+    await sent(heardTurn(spread(longText, 12.2, 18.2), 12.0, 18.4)),
+    null,
+    'time-drifted read-aloud echo is dropped by ordered spoken-overlap backstop'
+  );
+});
+
+test('LazySpeechEngine preserves playbackGate ordering relative to buffered audio chunks', async () => {
+  const { LazySpeechEngine } = require('../src/pc/lazy-engine.cjs');
+  const events = [];
+  let releaseWarmup;
+  const fake = {
+    supportsPartialWarmup: true,
+    warmup: () => new Promise(r => (releaseWarmup = r)),
+    start: async () => {},
+    audio: (id, pcm) => events.push(['audio', pcm[0]]),
+    playbackGate: (id, active, opts) => events.push(['gate', active, opts]),
+    end: () => events.push(['end']),
+    cancel() {},
+    close() {}
+  };
+  const lazy = new LazySpeechEngine(() => fake, { idleMs: 60000 });
+  try {
+    await lazy.start('c1', () => {}, { voice: true });
+    lazy.audio('c1', Buffer.from([1, 0]));
+    lazy.playbackGate('c1', true);
+    lazy.audio('c1', Buffer.from([2, 0]));
+    lazy.playbackGate('c1', false, { bargeIn: true, prerollSeconds: 0.65 });
+    lazy.audio('c1', Buffer.from([3, 0]));
+    lazy.end('c1');
+    releaseWarmup();
+    await wait(40);
+    assert.deepEqual(events, [
+      ['audio', 1],
+      ['gate', true, {}],
+      ['audio', 2],
+      ['gate', false, { bargeIn: true, prerollSeconds: 0.65 }],
+      ['audio', 3],
+      ['end']
+    ]);
+  } finally {
+    lazy.close();
+  }
+});
+
+test('speaker barge-in (Fix B on clean linear speakers): cuts playback, plays tick, discards 250 ms without auto-resume loop, then opens cleanly', async t => {
+  const { wave } = require('../src/service/native-engine.cjs');
+  const { c, state, input } = voiceController(t);
+  const gates = [];
+  c.engine.playbackGate = (id, active, opts) => gates.push({ active, ...opts });
+  let releaseStream = null;
+  c.engine.synthesize = async (text, { onChunk }) => {
+    state.synth.push(text);
+    onChunk(wave(new Float32Array(24000 * 3), 24000));
+    return [];
+  };
+  c.audio.stream = () => ({
+    write() {},
+    end: () => new Promise(r => (releaseStream = r))
+  });
+  await c.ready();
+  await startVoice(c, input);
+  feed(state, tone(2, 0.002));
+
+  c.reply('Long reply playing on clean linear speakers.');
+  while (c.lastSpeech?.state !== 'playing') await wait(5);
+  // Simulate calibrated linear speaker echo (hasSpeakerEcho() === true AND sure() === true).
+  c.selfEcho.calibration = null;
+  c.selfEcho.gain = 0.15;
+  c.selfEcho.delayMs = 80;
+  c.selfEcho.correlation = 0.8;
+  c.selfEcho.echoLift = 3.0;
+  assert.equal(c.selfEcho.hasSpeakerEcho(), true);
+  assert.equal(c.selfEcho.sure(), true);
+  assert.equal(c.status().voice.playbackGated, true);
+
+  const stopsBefore = state.stopPlayback,
+    ticksBefore = state.cues.filter(x => x === 'tick').length;
+  gates.length = 0;
+
+  // User speaks up to interrupt on speakers.
+  feed(state, tone(0.6, 0.12), () =>
+    state.emit({ type: 'activity', utteranceId: 'gate', timing: { start: 2.2, end: 2.8 }, strong: true, gated: true })
+  );
+  assert.equal(state.stopPlayback, stopsBefore + 1, 'speaker playback cut immediately');
+  assert.equal(c.lastSpeech.state, 'cancelled');
+  assert.equal(
+    state.cues.filter(x => x === 'tick').length,
+    ticksBefore + 1,
+    'soft tick cue confirms speaker interruption'
+  );
+  assert.equal(c.status().voice.resumePending, false, 'Fix B does not schedule auto-resume loop');
+  assert.equal(c.status().voice.playbackGated, true, 'gate stays closed during 250 ms speaker discard window');
+
+  // Additional voiced activity arriving right after barge-in MUST NOT prematurely open the discard window.
+  feed(state, tone(0.1, 0.12), () =>
+    state.emit({ type: 'activity', utteranceId: 'gate', timing: { start: 2.8, end: 2.9 }, strong: true, gated: true })
+  );
+  assert.equal(c.status().voice.playbackGated, true, 'discard window stays closed despite trailing trigger frames');
+  assert.deepEqual(gates, [], 'no premature gate open emitted');
+
+  // Release cancelled playback stream and wait past SPEAKER_BARGE_IN_TAIL_MS (250 ms).
+  releaseStream();
+  await c.speech;
+  await wait(290);
+  assert.equal(c.status().voice.playbackGated, false, 'gate opens cleanly after 250 ms speaker decay');
+  assert.deepEqual(gates, [{ active: false, bargeIn: false }], 'opens with bargeIn: false (no overlapping pre-roll)');
+  assert.equal(c.selfEcho.sounding(c.clock()), false, 'selfEcho tail cleared on clean gate open');
+
+  // User now says their actual prompt in silence: goes through cleanly.
+  state.emit(turn('Now explain that simply', 3.5, 4.8));
+  await wait(10);
+  assert.deepEqual(
+    state.inserts.map(i => i.text),
+    ['Now explain that simply']
+  );
+});
+
+test('unreliable speaker echo (hasSpeakerEcho && !sure) and explicit speakerMode disable voice barge-in, prevent listening badge leaks, and finish replies cleanly', async t => {
+  const { wave } = require('../src/service/native-engine.cjs');
+  const { c, state, input } = voiceController(t);
+  const gates = [];
+  c.engine.playbackGate = (id, active, opts) => gates.push({ active, ...opts });
+  let releaseStream = null;
+  c.engine.synthesize = async (text, { onChunk }) => {
+    state.synth.push(text);
+    onChunk(wave(new Float32Array(24000 * 3), 24000));
+    return [];
+  };
+  c.audio.stream = () => ({
+    write() {},
+    end: () => new Promise(r => (releaseStream = r))
+  });
+  await c.ready();
+  await startVoice(c, input);
+  feed(state, tone(2, 0.002));
+
+  // 1) Auto-protection on non-linear leaking driver AEC (r = 0.4 < 0.6, echoLift = 2.2):
+  c.reply('Reply on leaking laptop speakers.');
+  while (c.lastSpeech?.state !== 'playing') await wait(5);
+  c.selfEcho.calibration = null;
+  c.selfEcho.gain = 0.11;
+  c.selfEcho.delayMs = 80;
+  c.selfEcho.correlation = 0.4;
+  c.selfEcho.echoLift = 2.2;
+  c.refreshBadge();
+  assert.equal(c.selfEcho.hasSpeakerEcho(), true);
+  assert.equal(c.selfEcho.sure(), false);
+  assert.equal(c.status().voice.interrupt, false, 'unreliable speaker echo disables voice barge-in automatically');
+  assert.equal(c.badgeState().name, 'voice-speaking-keys');
+  const stopsBefore = state.stopPlayback;
+  // Loud leaked echo burst during playback must NOT cut playback, must NOT light up Voice — listening, and must NOT open gate.
+  feed(state, tone(0.6, 0.2), () =>
+    state.emit({ type: 'activity', utteranceId: 'gate', timing: { start: 2.2, end: 2.8 }, strong: true, gated: true })
+  );
+  assert.equal(state.stopPlayback, stopsBefore, 'leaked echo does not stop playback');
+  assert.equal(c.lastSpeech.state, 'playing');
+  assert.equal(c.capture.listening, false, 'leaked echo does not turn badge to Voice — listening');
+  assert.equal(c.status().voice.playbackGated, true);
+  releaseStream();
+  await c.speech;
+  await wait(450);
+  assert.equal(c.status().voice.playbackGated, false, 'gate opens cleanly after playback + 400 ms tail');
+  assert.equal(c.badgeState().name, 'voice', 'badge returns to waiting, never stuck on Voice — listening');
+
+  // 2) Explicit Speaker mode toggle: forces voice barge-in off even on earphones (gain = 0) or clean speakers.
+  c.selfEcho.gain = 0;
+  c.selfEcho.correlation = 0;
+  c.selfEcho.echoLift = 1.0;
+  assert.equal(c.status().voice.interrupt, true, 'earphones re-enable voice barge-in');
+  c.setSpeakerMode(true);
+  assert.equal(c.status().voice.speakerMode, true);
+  assert.equal(c.status().voice.interrupt, false, 'Speaker mode forces voice barge-in off');
+  c.reply('Reply with explicit Speaker mode on.');
+  while (c.lastSpeech?.state !== 'playing') await wait(5);
+  assert.equal(c.badgeState().name, 'voice-speaking-keys');
+  const stops2 = state.stopPlayback;
+  feed(state, tone(0.6, 0.2), () =>
+    state.emit({ type: 'activity', utteranceId: 'gate', timing: { start: 4.0, end: 4.6 }, strong: true, gated: true })
+  );
+  assert.equal(state.stopPlayback, stops2, 'Speaker mode blocks voice interruption');
+  assert.equal(c.lastSpeech.state, 'playing');
+  releaseStream();
+  await c.speech;
+  await wait(450);
+  c.setSpeakerMode(false);
+  assert.equal(c.status().voice.speakerMode, false);
+  assert.equal(c.status().voice.interrupt, true);
+});
+
+test('Cancel (Ctrl+Shift+0) during voice-mode read-aloud stops only the reply and stays in voice mode; mute/unmute is locked during Speaking — muted', async t => {
+  const { wave } = require('../src/service/native-engine.cjs');
+  const { c, state, input } = voiceController(t, { speakerMode: true });
+  const gates = [];
+  c.engine.playbackGate = (id, active, opts) => gates.push({ active, ...opts });
+  let releaseStream = null;
+  c.engine.synthesize = async (text, { onChunk }) => {
+    state.synth.push(text);
+    onChunk(wave(new Float32Array(24000 * 3), 24000));
+    return [];
+  };
+  c.audio.stream = () => ({
+    write() {},
+    end: () => new Promise(r => (releaseStream = r))
+  });
+  await c.ready();
+  await startVoice(c, input);
+
+  // Start a reply in Speaker mode -> badge is 'voice-speaking-keys' ("Speaking — muted") and muteLocked is true.
+  c.reply('A long reply that the user wants to cancel with the hotkey.');
+  while (c.lastSpeech?.state !== 'playing') await wait(5);
+  assert.equal(c.badgeState().name, 'voice-speaking-keys');
+  assert.equal(c.status().voice.muteLocked, true);
+
+  // Attempting to mute while Speaking — muted is ignored (no toggle, no mute/unmute beep).
+  const cuesBeforeMute = state.cues.length;
+  assert.equal(c.toggleMute(), false);
+  assert.equal(c.status().voice.muted, false, 'cannot mute while Speaking — muted');
+  assert.equal(state.cues.length, cuesBeforeMute, 'no mute cue played when mute is locked');
+
+  // Even if manually muted before playback started, unmuting is also blocked during Speaking — muted.
+  c.capture.muted = true;
+  assert.equal(c.toggleMute(), true);
+  assert.equal(c.status().voice.muted, true, 'cannot unmute while Speaking — muted');
+  assert.equal(state.cues.length, cuesBeforeMute, 'no unmute cue played when mute is locked');
+  c.capture.muted = false;
+
+  // Pressing Cancel (via input.voiceSpeechCancel / Ctrl+Shift+0) stops ONLY the reply and keeps voice mode active.
+  gates.length = 0;
+  const stopsBefore = state.stopPlayback,
+    ticksBefore = state.cues.filter(x => x === 'tick').length,
+    disarmsBefore = state.cues.filter(x => x === 'disarmCue').length;
+  assert.equal(input.voiceSpeechCancel(), true, 'hotkey hook handled speech-only cancel');
+  assert.equal(state.stopPlayback, stopsBefore + 1, 'playback stopped immediately');
+  assert.equal(c.lastSpeech.state, 'cancelled');
+  assert.equal(c.status().voice.on, true, 'voice mode stays active');
+  assert.equal(c.state, 'recording');
+  assert.equal(state.cues.filter(x => x === 'tick').length, ticksBefore + 1, 'soft tick confirms stop');
+  assert.equal(state.cues.filter(x => x === 'disarmCue').length, disarmsBefore, 'no disarm cue when staying in voice');
+  releaseStream();
+  await c.speech;
+  await wait(290);
+  assert.equal(c.status().voice.playbackGated, false, 'gate reopens cleanly after 250 ms discard tail');
+  assert.deepEqual(gates, [{ active: false, bargeIn: false }]);
+  assert.equal(c.status().voice.muteLocked, false, 'mute unlocks once playback and gate finish');
+  assert.equal(c.toggleMute(), true, 'muting works again after playback ends');
+  assert.equal(c.toggleMute(), false, 'unmuting works again after playback ends');
+
+  // Next spoken turn still works in the same voice mode session.
+  state.emit(turn('Next question right after cancelling read aloud', 3.5, 5.0));
+  await wait(10);
+  assert.deepEqual(
+    state.inserts.map(i => i.text),
+    ['Next question right after cancelling read aloud']
+  );
+
+  // Pressing Cancel when NOT speaking still ends voice mode cleanly.
+  assert.equal(input.voiceSpeechCancel(), false, 'not speaking: Cancel falls through to end voice mode');
+  input.emit('disarmed', { voice: true });
+  await c.actions;
+  assert.equal(c.status().voice.on, false);
+});
+
+test('WindowsTextInput hotkey(3) keeps voice target intact when voiceSpeechCancel returns true, and ends voice when false', async t => {
+  const api = {
+    foreground: () => 'w',
+    unlocked: () => true,
+    keysDown: () => false,
+    recentInput: () => false,
+    registerHotkeys: defs => Object.keys(defs).map(() => true),
+    pollHotkeys: () => [],
+    close() {}
+  };
+  const accessibility = {
+    ready: Promise.resolve(true),
+    snapshot: async () => ({ status: 'editable', window: 'w', runtimeId: 'f', processId: 1 }),
+    close() {}
+  };
+  const input = new WindowsTextInput({ api, accessibility, talkback: true, immediate: true, shortcuts: false });
+  t.after(() => input.close());
+  await input.ready;
+  const events = [];
+  input.on('disarmed', e => events.push(e));
+  await input.hotkey(5);
+  assert.equal(input.voice, true);
+  assert.ok(input.target);
+  let keep = true;
+  input.voiceSpeechCancel = () => keep;
+  await input.hotkey(3);
+  assert.equal(input.voice, true, 'voice mode stays on in WindowsTextInput when stopping read-aloud');
+  assert.ok(input.target, 'target box stays armed');
+  assert.deepEqual(events, [], 'no disarmed event emitted');
+  keep = false;
+  await input.hotkey(3);
+  assert.equal(input.voice, false, 'second Cancel ends voice mode');
+  assert.equal(input.target, null);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].voice, true);
 });

@@ -10,6 +10,13 @@ const RETITLE_MS = 15000;
 // Ctrl+Shift+key shortcut, Ctrl+Shift+click and Ctrl+Shift+arrow selection is not a tap).
 const TAP_POLL_MS = 20,
   TAP_MAX_MS = 800;
+// Voice mode follows focus the app moved by itself (a new chat opening its conversation, a message box rebuilt after a
+// send), never focus the user moved. INPUT_POLL_MS: how often mouse buttons and focus-moving keys are sampled
+// (WindowsApi.userInput). OWN_KEYS_MS: keys sampled this soon after Confab's own paste are its own Ctrl+V. FOLLOW_LEAD_MS:
+// input this long before the box was last seen in place still counts, as the focus check can lag the click.
+const INPUT_POLL_MS = 30,
+  OWN_KEYS_MS = 400,
+  FOLLOW_LEAD_MS = 300;
 function normalizePasteText(value) {
   return String(value || '')
     .replace(/[\u200b-\u200d\ufeff]/g, '')
@@ -187,9 +194,11 @@ class WindowsTextInput extends EventEmitter {
       this.emit('voice', { action: 'stop' });
       return;
     }
-    // Cancel ends voice mode even mid-paste; clearing the target stops that paste before its Enter.
+    // Cancel in voice mode: if a reply is actively being read/prepared (and no paste is running), stop only the reply
+    // and keep voice mode open. Otherwise Cancel ends voice mode even mid-paste, clearing target before its Enter.
     if (id === 3 && this.immediate && this.voice) {
       const recording = this.recording;
+      if (!this.busy && this.voiceSpeechCancel?.()) return;
       this.unwatchFocus();
       this.target = null;
       this.recording = false;
@@ -216,6 +225,7 @@ class WindowsTextInput extends EventEmitter {
       this.voiceSentAt = null;
       this.watchFocus();
       this.watchMuteTap();
+      this.watchUserInput();
       this.emit('voice', { action: 'start' });
       return;
     }
@@ -348,6 +358,7 @@ class WindowsTextInput extends EventEmitter {
     this.target = {
       window,
       runtimeId: snapshot.runtimeId,
+      className: snapshot.className ?? null,
       ...(this.immediate ? { document: { id: snapshot.documentId ?? null, name: snapshot.documentName ?? null } } : {})
     };
     return { status: 'armed', processId: snapshot.processId };
@@ -385,13 +396,16 @@ class WindowsTextInput extends EventEmitter {
     }
     return null;
   }
-  // Resident mode: while recording, report whether focus is in the target box ('focus' events on change).
+  // Resident mode: while recording, report whether focus is in the target box ('focus' events on change). In voice mode
+  // a change the app made by itself is followed (follow); `lastFocusChange` says what changed and whether it was.
   watchFocus() {
     this.unwatchFocus();
     let inTarget = true,
       checking = false,
-      last = 0;
-    const report = value => {
+      last = 0,
+      seen = Date.now();
+    const report = (value, difference = null, followed = false) => {
+      if (difference && (inTarget || followed)) this.lastFocusChange = { at: Date.now(), difference, followed };
       if (value !== inTarget) {
         inTarget = value;
         this.emit('focus', { inTarget });
@@ -401,7 +415,7 @@ class WindowsTextInput extends EventEmitter {
       const target = this.target;
       if (!target || checking || this.closed) return;
       if (this.api.foreground() !== target.window) {
-        report(false);
+        report(false, 'window');
         return;
       }
       if (Date.now() - last < 300 && inTarget) return;
@@ -409,14 +423,77 @@ class WindowsTextInput extends EventEmitter {
       last = Date.now();
       try {
         const snapshot = await this.accessibility.snapshot({ runtimeId: target.runtimeId });
-        if (this.target === target && this.focusWatch)
-          report(snapshot.status === 'editable' && this.sameBox(target, snapshot));
+        if (this.target !== target || !this.focusWatch) return;
+        const difference =
+          snapshot.status !== 'editable'
+            ? snapshot.reason === 'field_changed'
+              ? 'element'
+              : 'not_editable'
+            : this.boxDifference(target, snapshot);
+        if (!difference) {
+          seen = Date.now();
+          report(true);
+        } else if (this.voice && this.busy) {
+          // Mid-paste: the paste checks its own box; following waits for the next check.
+        } else if (this.voice && (await this.follow(target, seen))) {
+          seen = Date.now();
+          report(true, difference, true);
+        } else if (this.target === target && this.focusWatch) report(false, difference);
       } catch {
       } finally {
         checking = false;
       }
     }, 100);
     this.focusWatch.unref?.();
+  }
+  // Voice mode: focus left the box without the user (no mouse button and no focus-moving key since the box was last seen
+  // in place): the app rebuilt its message box or opened the conversation of a new chat. Focus in an editable box of the
+  // same kind (class name) in the same window becomes voice mode's box. Never a terminal input (it would run the words), a
+  // box of another kind (a dialog's or a search box), another window, or a change the user made.
+  async follow(target, since) {
+    if (!this.quietSince(since - FOLLOW_LEAD_MS)) return false;
+    let snapshot;
+    try {
+      snapshot = await this.accessibility.snapshot();
+    } catch {
+      return false;
+    }
+    if (this.target !== target || !this.voice || this.busy || this.api.foreground() !== target.window) return false;
+    if (snapshot.status !== 'editable' || snapshot.window !== target.window || snapshot.unreadable) return false;
+    if ((snapshot.className ?? null) !== (target.className ?? null)) return false;
+    if (!this.quietSince(since - FOLLOW_LEAD_MS)) return false;
+    target.runtimeId = snapshot.runtimeId;
+    if (target.document) target.document = { id: snapshot.documentId ?? null, name: snapshot.documentName ?? null };
+    return true;
+  }
+  // Whether the user pressed no mouse button and no focus-moving key since `at` (ms). Without the sampling (watchUserInput
+  // not running, or no way to sample), never.
+  quietSince(at) {
+    return !!this.inputWatch && this.userInputAt < at;
+  }
+  // Voice mode: samples mouse buttons and focus-moving keys every INPUT_POLL_MS until voice mode ends; keeps only when the
+  // user last pressed one (userInputAt). Keys right after Confab's own paste are its own.
+  watchUserInput() {
+    clearInterval(this.inputWatch);
+    this.inputWatch = null;
+    this.userInputAt = Date.now();
+    if (!this.api.userInput) return;
+    this.inputWatch = setInterval(() => {
+      if (!this.voice || this.closed) {
+        clearInterval(this.inputWatch);
+        this.inputWatch = null;
+        return;
+      }
+      let sample;
+      try {
+        sample = this.api.userInput();
+      } catch {
+        return;
+      }
+      if (sample.mouse || (sample.keys && Date.now() - (this.ownKeysAt ?? 0) > OWN_KEYS_MS))
+        this.userInputAt = Date.now();
+    }, INPUT_POLL_MS);
+    this.inputWatch.unref?.();
   }
   unwatchFocus() {
     clearInterval(this.focusWatch);
@@ -500,7 +577,10 @@ class WindowsTextInput extends EventEmitter {
       if (!this.api.clipboardUnchanged(sequence)) return { status: 'rejected', reason: 'clipboard_changed' };
       stage = 'paste';
       dispatched = true;
-      if (!this.api.paste()) return { status: 'uncertain', reason: 'input_incomplete' };
+      this.ownKeysAt = Date.now();
+      const pasted = this.api.paste();
+      this.ownKeysAt = Date.now();
+      if (!pasted) return { status: 'uncertain', reason: 'input_incomplete' };
       // A box that can never be read back (an xterm.js terminal input): reading it again would always look like a failed
       // paste. Report the paste as done but unconfirmed: still the same box with focus kept and no keys pressed, the text
       // left on the clipboard as a backup, and never followed by Enter.
@@ -595,6 +675,7 @@ class WindowsTextInput extends EventEmitter {
     this.closed = true;
     clearInterval(this.poll);
     clearInterval(this.tapWatch);
+    clearInterval(this.inputWatch);
     this.unwatchFocus();
     this.target = null;
     this.accessibility.close();

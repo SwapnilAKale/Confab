@@ -164,6 +164,7 @@ test(
     assert.deepEqual(state.notices, []);
     for (const action of [
       'fullReply',
+      'speakerMode',
       'badge',
       'checkUpdates',
       'pause',
@@ -180,6 +181,7 @@ test(
     assert.deepEqual(
       {
         fullReply: saved.fullReply,
+        speakerMode: saved.speakerMode,
         badge: saved.badge,
         checkUpdates: saved.checkUpdates,
         paused: saved.paused,
@@ -189,6 +191,7 @@ test(
       },
       {
         fullReply: true,
+        speakerMode: true,
         badge: false,
         checkUpdates: false,
         paused: false,
@@ -197,6 +200,7 @@ test(
         speed: 1.5
       }
     );
+    assert.equal(app.state().speakerMode, true);
     assert.equal('modelsIdleMs' in saved, false, 'defaults nobody chose are not written into the file');
     // Custom words is open (its window has not closed yet) and saves; the service still holds the older values.
     await app.control('vocabulary');

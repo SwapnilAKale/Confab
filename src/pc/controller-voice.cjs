@@ -9,6 +9,7 @@ const {
   OWN_RUN,
   ECHO_DELAY_MS,
   LAST_ECHO_MS,
+  UNKNOWN_LAST_ECHO_MS,
   ECHO_OPENING,
   UNKNOWN_ECHO_SHARE,
   READ_SLACK_MS,
@@ -17,11 +18,51 @@ const {
   FILLERS,
   SHORT_ANSWERS,
   BARGE_IN_LEAD_MS,
+  PLAYBACK_GATE_TAIL_MS,
+  BARGE_IN_PREROLL_S,
+  BARGE_IN_PREROLL_MIN_S,
+  BARGE_IN_PREROLL_MAX_S,
+  BARGE_IN_ONSET_MARGIN_S,
   RESUME_QUIET_MS,
   RESUME_ACTIVE_MS,
   LISTENING_QUIET_MS
 } = require('./controller-constants.cjs');
 const { wordStarts, wordsOf, evenStarts, alike } = require('./controller-helpers.cjs');
+// Share of `own` words that appear in order in `spoken` (allowing small skips/mishearings), plus the longest run of
+// non-matching words: catches echoed replies even when per-word proportional timing inside a long unit drifted.
+function orderedEchoMatch(own, spoken) {
+  if (!own.length || !spoken.length) return { share: 0, maxNonEchoRun: own.length };
+  let pos = 0,
+    matched = 0,
+    run = 0,
+    maxRun = 0;
+  for (const w of own) {
+    const parts = normalizeText(w.word).split(' ').filter(Boolean);
+    if (!parts.length) continue;
+    const limit = pos === 0 ? spoken.length : Math.min(spoken.length, pos + 25);
+    let found = -1;
+    for (let j = pos; j < limit; j++) {
+      if (alike(parts[0], spoken[j])) {
+        let ok = true;
+        for (let k = 1; k < parts.length; k++)
+          if (j + k >= spoken.length || !alike(parts[k], spoken[j + k])) ok = false;
+        if (ok) {
+          found = j + parts.length;
+          break;
+        }
+      }
+    }
+    if (found >= 0) {
+      pos = found;
+      matched++;
+      run = 0;
+    } else {
+      run++;
+      if (run > maxRun) maxRun = run;
+    }
+  }
+  return { share: matched / own.length, maxNonEchoRun: maxRun };
+}
 class VoiceMode {
   // Voice mode starts: the input has already checked the focused box (the target for every turn). One long capture
   // on the echo-cancelled microphone stream; turns arrive from the speech detector as 'final' events.
@@ -51,7 +92,14 @@ class VoiceMode {
       voice: true,
       pressedAt: Date.now(),
       turns: Promise.resolve(),
-      meter: new VoiceMeter({ selfEcho: this.selfEcho })
+      meter: new VoiceMeter({ selfEcho: this.selfEcho }),
+      playbackGated: false,
+      gateDiscardTail: false,
+      gateStartedAt: null,
+      gateTimer: null,
+      gateSpans: [],
+      clockOrigin: null,
+      lastAudioAt: null
     });
     this.state = 'recording';
     this.metrics.captures++;
@@ -65,20 +113,35 @@ class VoiceMode {
           if (this.capture !== capture) return;
           this.metrics.frames++;
           if (capture.muted) pcm = Buffer.alloc(pcm.length);
+          const chunkSamples = pcm.length >> 1;
           for (let i = 0; i + 1 < pcm.length; i += 2) {
             const sample = pcm.readInt16LE(i) / 32768;
             capture.samples++;
             capture.peak = Math.max(capture.peak, Math.abs(sample));
             capture.sumSquares += sample * sample;
           }
-          capture.meter.push(pcm, this.clock());
+          const now = this.clock();
+          if (capture.clockOrigin !== null && capture.lastAudioAt !== null) {
+            const dt = now - capture.lastAudioAt,
+              da = (chunkSamples / 16000) * 1000;
+            // Track gradual wall-clock vs sample-clock drift on real-time audio (never on synchronous test feeds).
+            if (dt > 0 && dt >= 0.5 * da && dt <= 5 * da) {
+              const implied = now - (capture.samples / 16000) * 1000;
+              capture.clockOrigin += 0.02 * (implied - capture.clockOrigin);
+            }
+          }
+          capture.lastAudioAt = now;
+          const prevCalibrations = this.selfEcho.calibrations;
+          capture.meter.push(pcm, now);
+          if (this.selfEcho.calibrations !== prevCalibrations) this.refreshBadge();
           this.engine.audio(capture.id, pcm);
         },
         { communications: true }
       );
       if (this.closed || this.capture !== capture) return;
       capture.live = true;
-      capture.liveAt = Date.now();
+      capture.liveAt = this.clock();
+      capture.clockOrigin = capture.liveAt;
       capture.echoCancel = (mode?.communications ?? this.audio.captureMode?.communications) === true;
       this.lastVoice = { echoCancel: capture.echoCancel, startedAt: capture.liveAt };
       if (this.readAloud) this.engine.prewarm?.('tts');
@@ -102,6 +165,16 @@ class VoiceMode {
     }
     this.voiceIdle(capture);
   }
+  // While voice barge-in is off during reply playback or its gate ("Speaking — muted"), the mic is already gated off
+  // for the read-aloud, so muting or unmuting is locked until playback ends or is cancelled.
+  muteLocked(capture = this.capture) {
+    return !!(
+      capture?.voice &&
+      !capture.ending &&
+      (this.lastSpeech?.state === 'playing' || capture.playbackGated) &&
+      !this.voiceBargeIn()
+    );
+  }
   // Voice mode's mute (a Ctrl+Shift tap, or the tray): the microphone's audio becomes silence until unmuted, so nothing
   // said meanwhile interrupts a reply or is sent; a turn being spoken when muting is dropped; replies are still read.
   // Mute periods are kept in capture audio time (seconds) so turns that overlap one can be recognised.
@@ -111,6 +184,7 @@ class VoiceMode {
       void this.cue('tick');
       return false;
     }
+    if (this.muteLocked(c)) return c.muted === true;
     const now = c.samples / 16000;
     c.muted = !c.muted;
     c.muteSpans = c.muteSpans || [];
@@ -136,11 +210,73 @@ class VoiceMode {
       end = Number.isFinite(timing.end) ? timing.end : start;
     return capture.muteSpans.some(m => start < (m.to ?? Infinity) && end > m.from);
   }
+  // Playback gate (1B): while Confab speaks on speakers (+ acoustic tail), capture VAD/ASR is gated off so reply echo
+  // and non-interrupting sounds never enter transcription; only barge-in monitoring stays awake.
+  closePlaybackGate(capture) {
+    if (!capture?.voice || capture.ending || this.capture !== capture) return;
+    clearTimeout(capture.gateTimer);
+    capture.gateTimer = null;
+    if (capture.playbackGated) return;
+    capture.playbackGated = true;
+    capture.gateDiscardTail = false;
+    const nowSec = capture.samples / 16000;
+    capture.gateStartedAt = nowSec;
+    capture.gateSpans.push({ from: nowSec, to: null });
+    capture.listening = false;
+    clearTimeout(capture.listeningTimer);
+    this.engine.playbackGate?.(capture.id, true);
+  }
+  schedulePlaybackGateOpen(capture, tailMs = PLAYBACK_GATE_TAIL_MS, { discard = false } = {}) {
+    if (!capture?.voice || capture.ending || this.capture !== capture || !capture.playbackGated) return;
+    clearTimeout(capture.gateTimer);
+    capture.gateDiscardTail = discard === true;
+    capture.gateTimer = setTimeout(() => {
+      capture.gateTimer = null;
+      this.openPlaybackGate(capture, { bargeIn: false });
+    }, tailMs);
+    capture.gateTimer.unref?.();
+  }
+  openPlaybackGate(capture, { bargeIn = false } = {}) {
+    if (!capture?.voice || this.capture !== capture) return;
+    clearTimeout(capture.gateTimer);
+    capture.gateTimer = null;
+    capture.gateDiscardTail = false;
+    if (!capture.playbackGated) return;
+    capture.playbackGated = false;
+    const nowSec = capture.samples / 16000;
+    let prerollSeconds;
+    if (bargeIn) {
+      const searchFrom =
+        capture.gateStartedAt !== null ? Math.max(capture.gateStartedAt, nowSec - BARGE_IN_PREROLL_MAX_S) : null;
+      const talked = searchFrom !== null ? capture.meter.talkedFrom(searchFrom, nowSec) : null;
+      const raw = talked !== null ? nowSec - talked + BARGE_IN_ONSET_MARGIN_S : BARGE_IN_PREROLL_S;
+      prerollSeconds = Math.max(BARGE_IN_PREROLL_MIN_S, Math.min(BARGE_IN_PREROLL_MAX_S, raw));
+    }
+    const openSpan = capture.gateSpans.at(-1);
+    if (openSpan && openSpan.to === null)
+      openSpan.to = bargeIn ? Math.max(openSpan.from, nowSec - prerollSeconds) : nowSec;
+    capture.gateStartedAt = null;
+    if (!bargeIn) this.selfEcho.clearTail();
+    this.engine.playbackGate?.(capture.id, false, { bargeIn, ...(prerollSeconds ? { prerollSeconds } : {}) });
+  }
+  // Whether a turn's audio fell entirely inside a closed playback gate (guards mock engines and any IPC race at gate start).
+  duringPlaybackGate(capture, timing) {
+    if (!capture.gateSpans?.length || !timing || !Number.isFinite(timing.start)) return false;
+    const start = timing.start,
+      end = Number.isFinite(timing.end) ? timing.end : start;
+    return capture.gateSpans.some(g => start >= g.from && end <= (g.to ?? Infinity));
+  }
+  // Wall-clock origin corresponding to sample 0 of the voice capture.
+  audioOrigin(capture) {
+    return capture.clockOrigin ?? capture.liveAt;
+  }
   // The detector reports speech: once it is loud enough to be the user, the badge shows that Confab is listening to it,
-  // until the turn ends (receiveVoice) or nothing more is heard (LISTENING_QUIET_MS). While a reply plays it takes as much
-  // as an interruption does, so the reply's own echo is not shown as the user.
+  // until the turn ends (receiveVoice) or nothing more is heard (LISTENING_QUIET_MS). While a reply plays or its acoustic
+  // tail drains, it takes as much as an interruption does, so the reply's own echo is not shown as the user.
   hearing(capture) {
-    const heard = this.lastSpeech?.state === 'playing' ? capture.meter.voiced() : capture.meter.speaking();
+    const gated = this.lastSpeech?.state === 'playing' || capture.playbackGated;
+    if (gated && !this.voiceBargeIn()) return;
+    const heard = gated ? capture.meter.voiced() : capture.meter.speaking();
     if (!capture.listening && !heard) return;
     capture.listening = true;
     clearTimeout(capture.listeningTimer);
@@ -165,6 +301,9 @@ class VoiceMode {
     if (!capture?.voice || capture.ending) return;
     // Ending voice mode also ends the conversation: the reply being read stops, and the reply still awaited is not read.
     clearTimeout(capture.limit);
+    clearTimeout(capture.gateTimer);
+    clearTimeout(capture.listeningTimer);
+    capture.gateTimer = null;
     capture.ending = true;
     this.endedAt = Date.now();
     this.dropResume(capture);
@@ -194,6 +333,8 @@ class VoiceMode {
     if (this.capture !== capture) return;
     clearTimeout(capture.deadline);
     clearTimeout(capture.limit);
+    clearTimeout(capture.gateTimer);
+    clearTimeout(capture.listeningTimer);
     await capture.turns.catch(() => {});
     if (this.capture !== capture) return;
     this.capture = null;
@@ -207,10 +348,12 @@ class VoiceMode {
     await this.input.request('voice-reset');
     this.refreshBadge();
   }
-  // Speaking stops a reply unless the voiceInterrupt setting is off. Windows' echo cancellation is not required: the
-  // self-echo check tells the user from Confab's own reply.
+  // Speaking stops a reply unless voiceInterrupt is off, Speaker mode is on, or SelfEcho detected speaker echo whose
+  // envelope does not correlate cleanly with playback (e.g. non-linear driver AEC leaking bursts louder than speech).
   voiceBargeIn() {
-    return this.bargeIn !== false;
+    if (this.bargeIn === false || this.speakerMode === true) return false;
+    if (this.selfEcho.hasSpeakerEcho() && !this.selfEcho.sure()) return false;
+    return true;
   }
   receiveVoice(capture, event) {
     if (this.capture !== capture || this.closed) return;
@@ -221,25 +364,31 @@ class VoiceMode {
         capture.resume.lastActivity = Date.now();
         this.resumeLater(capture);
       }
-      // Speech is going on. While a reply is being read or prepared, it stops the reply when the stricter detector hears
-      // speech too (`strong`, see vad-settings.cjs) and the microphone's loudness says it is the user, not the reply's own
-      // echo (VoiceMeter, SelfEcho).
-      if (!capture.ending) this.voiceIdle(capture);
-      if (
-        this.voiceBargeIn() &&
-        ['queued', 'synthesizing', 'playing'].includes(this.lastSpeech?.state) &&
-        event.strong !== false &&
-        capture.meter.voiced()
-      ) {
-        this.metrics.interruptions++;
-        this.lastVoice = { ...this.lastVoice, interruptedAt: Date.now(), selfEcho: this.selfEcho.status() };
-        capture.interruptions = [...(capture.interruptions || []).slice(-4), Date.now()];
-        // Where the reply was when the user started talking, so it can go on if they said nothing.
-        const replies = this.resumePoint(Date.now() - BARGE_IN_LEAD_MS);
-        this.cancelSpeech();
-        if (replies.length) {
-          capture.resume = { replies, generation: this.generation, lastActivity: Date.now(), timer: null };
-          this.resumeLater(capture);
+      // Speech is going on. While a reply is being read or prepared, or its post-playback acoustic tail is draining,
+      // speaking up stops the reply / opens the playback gate when the stricter detector hears speech too (`strong`)
+      // and the microphone's loudness says it is the user, not the reply's own echo (VoiceMeter, SelfEcho).
+      if (!capture.ending && (!event.gated || (this.voiceBargeIn() && capture.meter.voiced()))) this.voiceIdle(capture);
+      const speaking = ['queued', 'synthesizing', 'playing'].includes(this.lastSpeech?.state),
+        canOpenTailEarly = capture.playbackGated && !capture.gateDiscardTail;
+      if (this.voiceBargeIn() && (speaking || canOpenTailEarly) && event.strong !== false && capture.meter.voiced()) {
+        if (speaking) {
+          this.metrics.interruptions++;
+          this.lastVoice = { ...this.lastVoice, interruptedAt: this.clock(), selfEcho: this.selfEcho.status() };
+          capture.interruptions = [...(capture.interruptions || []).slice(-4), this.clock()];
+          // Where the reply was when the user started talking, so it can go on if they said nothing.
+          const replies = this.resumePoint(this.clock() - BARGE_IN_LEAD_MS);
+          const speakerBargeIn = this.selfEcho.hasSpeakerEcho();
+          this.cancelSpeech({ bargeIn: true, speakerBargeIn });
+          if (speakerBargeIn) void this.cue('tick');
+          // On earphones, auto-resume if the interruption turned out to be nothing. On speakers (Fix B), the trigger
+          // burst is intentionally discarded, so auto-resuming after 2.5 s would replay the reply in a loop on leaks.
+          if (replies.length && !speakerBargeIn) {
+            capture.resume = { replies, generation: this.generation, lastActivity: Date.now(), timer: null };
+            this.resumeLater(capture);
+          }
+        } else {
+          // User spoke up during the short post-playback acoustic tail: open the gate early with pre-roll.
+          this.openPlaybackGate(capture, { bargeIn: true });
         }
       }
       this.refreshBadge();
@@ -252,6 +401,13 @@ class VoiceMode {
       if (this.duringMute(capture, event.timing)) {
         capture.parts = [];
         this.metrics.mutedDropped = (this.metrics.mutedDropped || 0) + 1;
+        this.turnHeard(capture, false);
+        return;
+      }
+      // Speech captured entirely inside a closed playback gate (without barge-in) is never sent.
+      if (this.duringPlaybackGate(capture, event.timing)) {
+        capture.parts = [];
+        this.metrics.echoDropped++;
         this.turnHeard(capture, false);
         return;
       }
@@ -360,34 +516,64 @@ class VoiceMode {
   }
   // When the user interrupted a reply during this turn (from 1 s before it began to its end), or null.
   bargeInDuring(capture, timing) {
-    if (!capture.interruptions?.length || !capture.liveAt || !Number.isFinite(timing?.start)) return null;
-    const start = capture.liveAt + timing.start * 1000,
-      end = capture.liveAt + (Number.isFinite(timing.end) ? timing.end : timing.start) * 1000;
+    const origin = this.audioOrigin(capture);
+    if (!capture.interruptions?.length || !origin || !Number.isFinite(timing?.start)) return null;
+    const start = origin + timing.start * 1000,
+      end = origin + (Number.isFinite(timing.end) ? timing.end : timing.start) * 1000;
     return capture.interruptions.find(at => at >= start - 1000 && at <= end + 1500) ?? null;
   }
+  // Spoken words and end time of one reply entry, using post-normalization spoken text when available and cut at stoppedAt.
+  replyWords(entry) {
+    const said = [],
+      stop = entry.stoppedAt ?? Infinity;
+    let endAt = -Infinity;
+    for (const m of entry.marks) {
+      if (m.at === null || m.at > stop) continue;
+      const unit = (entry.spokenUnits?.[m.index] || entry.units?.[m.index] || '').trim();
+      if (!unit) continue;
+      const unitEnd = Math.min(m.at + m.sec * 1000, stop);
+      if (unitEnd > endAt) endAt = unitEnd;
+      let offset = 0;
+      for (const word of unit.split(/\s+/)) {
+        const at = m.at + (m.sec * 1000 * offset) / unit.length;
+        // Proportional character-position estimates can sit slightly past stoppedAt for a word that already played.
+        if (at <= stop + READ_SLACK_MS) said.push({ word, at });
+        offset += word.length + 1;
+      }
+    }
+    return { said, endAt };
+  }
   // The words of replies whose echo could be heard as a word that starts and ends at these moments (seconds of microphone
-  // audio). None once its last word is over (LAST_ECHO_MS), so an answer that repeats that word is the user's.
+  // audio). None once its last word is over (LAST_ECHO_MS plus the echo delay), so an answer that repeats that word is the user's.
   readDuring(capture, from, to) {
-    const heard = capture.liveAt + from * 1000,
+    const origin = this.audioOrigin(capture),
+      heard = origin + from * 1000,
       earliest = heard - ECHO_DELAY_MS - READ_SLACK_MS,
-      latest = capture.liveAt + to * 1000 + READ_SLACK_MS,
-      over = heard - LAST_ECHO_MS - (this.selfEcho.sure() ? this.selfEcho.delayMs : 0),
+      latest = origin + to * 1000 + READ_SLACK_MS,
+      delay = this.selfEcho.sure() ? this.selfEcho.delayMs : UNKNOWN_LAST_ECHO_MS,
+      over = heard - LAST_ECHO_MS - delay,
       out = [];
     for (const e of this.read) {
-      const said = [];
-      for (const m of e.marks) {
-        if (m.at === null) continue;
-        const unit = e.units[m.index];
-        let offset = 0;
-        for (const word of unit.split(' ')) {
-          const at = m.at + (m.sec * 1000 * offset) / unit.length;
-          if (at <= (e.stoppedAt ?? Infinity)) said.push({ word, at });
-          offset += word.length + 1;
-        }
-      }
-      if (!said.length || said.at(-1).at < over) continue;
+      const { said, endAt } = this.replyWords(e);
+      if (!said.length || endAt < over) continue;
       for (const w of said)
         if (w.at >= earliest && w.at <= latest) out.push(...normalizeText(w.word).split(' ').filter(Boolean));
+    }
+    return out;
+  }
+  // Ordered spoken words of replies overlapping a turn (seconds of microphone audio), as a backstop when per-word
+  // proportional timing inside a long unit drifts past READ_SLACK_MS.
+  spokenOverlapping(capture, from, to) {
+    const origin = this.audioOrigin(capture),
+      turnStart = origin + from * 1000,
+      turnEnd = origin + to * 1000,
+      delay = this.selfEcho.sure() ? this.selfEcho.delayMs : UNKNOWN_LAST_ECHO_MS,
+      out = [];
+    for (const e of this.read) {
+      const { said, endAt } = this.replyWords(e);
+      if (!said.length) continue;
+      if (endAt < turnStart - LAST_ECHO_MS - delay || said[0].at > turnEnd + READ_SLACK_MS) continue;
+      for (const w of said) out.push(...normalizeText(w.word).split(' ').filter(Boolean));
     }
     return out;
   }
@@ -395,6 +581,7 @@ class VoiceMode {
   // from its start, up to where the user started talking; '' when there is nothing of the user's.
   ownWords(capture, text, timing) {
     const { meter } = capture,
+      origin = this.audioOrigin(capture),
       spoke = meter.spokeBetween(timing.start, timing.end),
       words = wordsOf(text).map((word, i, all) => {
         // A word lasts until the next one starts, at most 0.6 s.
@@ -418,7 +605,7 @@ class VoiceMode {
     const barge = this.bargeInDuring(capture, timing),
       talked = meter.talkedFrom(timing.start, timing.end),
       // Where the echo is not known, an interruption is the only sign of the user. It comes up to about 1 s after they start.
-      from = talked ?? (barge === null ? null : (barge - capture.liveAt) / 1000 - (2 * BARGE_IN_LEAD_MS) / 1000);
+      from = talked ?? (barge === null ? null : (barge - origin) / 1000 - (2 * BARGE_IN_LEAD_MS) / 1000);
     let own = words;
     if (from !== null) {
       const lead = from - OWN_LEAD_MS / 1000;
@@ -440,13 +627,13 @@ class VoiceMode {
     // stopped the reply, or a "hmm" (not a word to the recogniser) was heard as the one or two reply words under it. One
     // other word and the turn is sent.
     if ((talked === null || own.length <= 2) && own.every(w => w.over && w.echo)) return '';
-    // Where the echo is not known, loudness cannot tell it from the user, and the echo can be loud enough to stop the reply.
-    // A turn mostly made of what the reply was saying is then its echo.
-    if (
-      !meter.knownEcho(timing.start, timing.end) &&
-      own.filter(w => w.over && w.echo).length >= UNKNOWN_ECHO_SHARE * own.length
-    )
-      return '';
+    // Even if loudness thought the user spoke (false SelfEcho spike or Windows AEC leak), a turn whose words
+    // overwhelmingly match what the reply was saying is still echo.
+    if (own.length >= 3 && own.filter(w => w.over && w.echo).length >= UNKNOWN_ECHO_SHARE * own.length) return '';
+    if (own.length >= 4) {
+      const seq = orderedEchoMatch(own, this.spokenOverlapping(capture, timing.start, timing.end));
+      if (seq.share >= UNKNOWN_ECHO_SHARE && seq.maxNonEchoRun < OWN_RUN) return '';
+    }
     // Nothing but a "hmm", and words that began as echo well before it.
     const said = own.filter(w => !w.onlyEcho && !(talked !== null && w.from <= talked - 0.2));
     if (!said.length || FILLERS.test(plain(said))) return '';

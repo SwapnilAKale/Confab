@@ -32,7 +32,7 @@ function Read-FocusedField($request) {
         if ($null -eq $document -and $parent.Current.ControlType -eq [Windows.Automation.ControlType]::Document) { $document = $parent }
         $top = $parent
     }
-    $result = @{status='editable'; runtimeId=$runtimeId; window=[string]$top.Current.NativeWindowHandle; processId=$element.Current.ProcessId}
+    $result = @{status='editable'; runtimeId=$runtimeId; window=[string]$top.Current.NativeWindowHandle; processId=$element.Current.ProcessId; className=[string]$element.Current.ClassName}
     # The input of an xterm.js terminal (the terminal panels of VS Code, Cursor and other editors built on them): a hidden
     # text area that the terminal empties as soon as it takes the text, and the terminal's own text is not exposed, so
     # a paste there can never be read back.

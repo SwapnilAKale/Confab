@@ -10,7 +10,7 @@ const RANGES = { threshold: [0.05, 0.95], preSpeechSeconds: [0, 2], minSilenceSe
 const ENV = 'CONFAB_VAD';
 // Voice mode: speech stops a reply only when the detector is this sure, or at the user's own higher threshold. The echo of
 // a reply passes 0.3 far more often; words are still captured at the threshold above, so a soft first word is not lost.
-const INTERRUPT_THRESHOLD = 0.6;
+const INTERRUPT_THRESHOLD = 0.5;
 function interruptThreshold(value) {
   return Math.max(INTERRUPT_THRESHOLD, resolve(value).threshold);
 }

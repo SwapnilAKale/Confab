@@ -137,10 +137,13 @@ class LazySpeechEngine extends EventEmitter {
       c.options
     );
     while (!this.closed && this.capture === c) {
-      if (c.queue.length && (engine.pendingSamples || 0) < 16000 * 20) {
-        const pcm = c.queue.shift();
-        c.bytes -= pcm.length;
-        engine.audio(c.id, pcm);
+      if (c.queue.length && (c.queue[0].gate || (engine.pendingSamples || 0) < 16000 * 20)) {
+        const item = c.queue.shift();
+        if (item.gate) engine.playbackGate?.(c.id, item.active, item.options);
+        else {
+          c.bytes -= item.length;
+          engine.audio(c.id, item);
+        }
       } else if (!c.queue.length && c.ended) {
         engine.end(c.id);
         return;
@@ -153,6 +156,12 @@ class LazySpeechEngine extends EventEmitter {
     c.bytes += pcm.length;
     if (c.bytes > 16000 * 2 * 125) throw Error('Recording exceeded the capture buffer.');
     c.queue.push(pcm);
+    this.touch();
+  }
+  playbackGate(id, active, options = {}) {
+    const c = this.capture;
+    if (!c || c.id !== id) return;
+    c.queue.push({ gate: true, active: active === true, options });
     this.touch();
   }
   end(id) {

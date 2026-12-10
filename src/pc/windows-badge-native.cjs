@@ -116,7 +116,7 @@ const STATES = {
   voice: { label: '○ Voice — waiting for you to speak', color: [64, 92, 84] },
   'voice-listening': { label: '◉ Voice — listening', color: [0, 140, 80] },
   'voice-speaking': { label: '♪ Speaking — talk to interrupt', color: [20, 130, 140] },
-  'voice-speaking-keys': { label: '♪ Speaking', color: [20, 130, 140] },
+  'voice-speaking-keys': { label: '♪ Speaking — muted', color: [20, 130, 140] },
   'voice-focus-moved': { label: '⚠ Focus moved — click back into the box to keep talking', color: [214, 120, 0] },
   'voice-muted': { label: '⊘ Voice — muted (tap Ctrl+Shift to unmute)', color: [90, 90, 100] },
   'voice-speaking-muted': { label: '♪ Speaking — mic muted', color: [20, 130, 140] },

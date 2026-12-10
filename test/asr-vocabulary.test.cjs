@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 
 const vocab = require('../src/asr-vocabulary.cjs');
-const { createParakeet } = require('../src/parakeet.cjs');
+const { createParakeet, stripHallucinationLoops } = require('../src/parakeet.cjs');
 const { readWave } = require('../src/wav.cjs');
 const { contextualResult } = require('../src/overlap-text.cjs');
 const profileApi = require('../src/pc/profile.cjs');
@@ -215,6 +215,21 @@ test(
     assert.equal(silent.text, '');
     assert.deepEqual(silent.tokens, []);
 
+    // Low-level room noise must never emit a zero-duration hotword hallucination loop ("Claude Claude ...").
+    const noise = new Float32Array(32000);
+    let lp = 0,
+      seed = 12345;
+    for (let i = 0; i < noise.length; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      lp = 0.85 * lp + 0.15 * ((seed / 4294967296) * 2 - 1);
+      noise[i] = lp * 0.002;
+    }
+    const noisy = rec.details(noise);
+    assert.ok(
+      !/claude\s+claude/i.test(noisy.text),
+      'quiet noise must not hallucinate repeated hotwords: ' + noisy.text
+    );
+
     // Real speech fixture decodes accurately with valid timestamps for overlap-text.cjs.
     const wav = readWave(path.resolve(__dirname, 'fixtures/speech-sample.wav'));
     const res = rec.details(wav.samples);
@@ -386,3 +401,61 @@ test(
     }
   }
 );
+
+test('stripHallucinationLoops removes zero-duration TDT hotword loops while keeping real repeated speech and overlap invariants intact', () => {
+  // 1) Pure zero-duration hotword loop ("Claude Claude Claude") -> stripped completely.
+  const loop = {
+    text: 'Claude Claude Claude',
+    tokens: [' C', 'l', 'a', 'ud', 'e', ' C', 'l', 'a', 'ud', 'e', ' C', 'l', 'a', 'ud', 'e'],
+    timestamps: [1.04, 1.12, 1.12, 1.12, 1.12, 1.12, 1.2, 1.2, 1.2, 1.2, 1.2, 1.28, 1.28, 1.28, 1.28],
+    durations: [0.08, 0, 0, 0, 0, 0.08, 0, 0, 0, 0, 0.08, 0, 0, 0, 0],
+    ys_log_probs: [-3.5, -1.5, -1.5, 0.02, -0.4, -2.7, -1.3, -1.1, 0.03, 0.4, -3.0, -1.1, -1.1, 0.1, 0.4]
+  };
+  const stripped = stripHallucinationLoops(loop);
+  assert.equal(stripped.text, '');
+  assert.deepEqual(stripped.tokens, []);
+
+  // 2) Real speech followed by a trailing zero-duration hotword loop -> keeps real speech and preserves overlap-text.cjs invariants.
+  const mixed = {
+    text: 'Hello there Claude Claude',
+    tokens: [' Hello', ' there', ' C', 'l', 'a', 'ud', 'e', ' C', 'l', 'a', 'ud', 'e'],
+    timestamps: [0.1, 0.4, 1.04, 1.12, 1.12, 1.12, 1.12, 1.12, 1.2, 1.2, 1.2, 1.2],
+    durations: [0.24, 0.24, 0.08, 0, 0, 0, 0, 0.08, 0, 0, 0, 0],
+    ys_log_probs: [-0.01, -0.02, -3.5, -1.5, -1.5, 0.02, -0.4, -2.7, -1.3, -1.1, 0.03, 0.4]
+  };
+  const cleaned = stripHallucinationLoops(mixed);
+  assert.equal(cleaned.text, 'Hello there');
+  assert.deepEqual(cleaned.tokens, [' Hello', ' there']);
+  const ov = contextualResult(cleaned, { contextSeconds: 0.2, audioSeconds: 1.5, previousText: '' });
+  assert.equal(ov.text, 'there');
+
+  // 3) Real spoken repetition ("Claude, Claude, can you hear me?") -> completely untouched.
+  const real = {
+    text: 'Claude, Claude, can you hear me?',
+    tokens: [' C', 'l', 'a', 'ud', 'e', ',', ' C', 'l', 'a', 'ud', 'e', ',', ' can', ' you', ' hear', ' me?'],
+    timestamps: [0.08, 0.16, 0.24, 0.32, 0.32, 0.4, 0.48, 0.56, 0.72, 0.8, 0.88, 0.96, 1.04, 1.2, 1.28, 1.52],
+    durations: [0.08, 0.08, 0.08, 0, 0.08, 0.08, 0.08, 0.16, 0.08, 0.08, 0.08, 0.08, 0.16, 0.08, 0.16, 0.16],
+    ys_log_probs: [0.97, 0.99, 0.74, 0.99, 0.99, -0.08, 0.97, 1.0, 0.83, 1.0, 1.0, -0.03, 0, 0, 0, 0]
+  };
+  assert.equal(stripHallucinationLoops(real), real, 'real repeated hotword speech stays untouched');
+
+  // 4) Standalone zero-duration low-confidence guess ("Claude." on a yawn/noise) -> dropped.
+  const soloGuess = {
+    text: 'Claude.',
+    tokens: [' C', 'l', 'a', 'ud', 'e', '.'],
+    timestamps: [0.8, 0.88, 0.88, 0.88, 0.88, 0.96],
+    durations: [0.08, 0, 0, 0, 0, 0.08],
+    ys_log_probs: [-3.5, -1.6, -1.6, -0.5, -0.9, -1.5]
+  };
+  assert.equal(stripHallucinationLoops(soloGuess).text, '', 'standalone zero-duration low-confidence guess is dropped');
+
+  // 5) Real standalone single word ("Claude." or "Wait.") -> untouched.
+  const soloReal = {
+    text: 'Claude.',
+    tokens: [' C', 'l', 'a', 'ud', 'e', '.'],
+    timestamps: [0.08, 0.16, 0.24, 0.32, 0.32, 0.4],
+    durations: [0.08, 0.08, 0.08, 0, 0.08, 0.08],
+    ys_log_probs: [0.9, 0.95, 0.8, 0.95, 0.95, -0.05]
+  };
+  assert.equal(stripHallucinationLoops(soloReal), soloReal, 'real standalone word stays untouched');
+});

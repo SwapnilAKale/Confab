@@ -63,6 +63,14 @@ class VadClient {
       samples: samples.buffer.slice(samples.byteOffset, samples.byteOffset + samples.byteLength)
     });
   }
+  setGate(active, { bargeIn = false, prerollSeconds } = {}) {
+    this.post({
+      type: 'gate',
+      active: active === true,
+      bargeIn: bargeIn === true,
+      ...(Number.isFinite(prerollSeconds) ? { prerollSeconds } : {})
+    });
+  }
   flush() {
     this.post({ type: 'flush' });
   }

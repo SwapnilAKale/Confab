@@ -42,6 +42,17 @@ if (mode === 'vad') {
           sampleCount: samples.length
         });
       }
+      if (event.type === 'gate') {
+        const events = detector.setGate(event.active === true, {
+          bargeIn: event.bargeIn === true,
+          prerollSeconds: event.prerollSeconds
+        });
+        send({
+          type: 'vad-events',
+          events: context ? context.push(new Float32Array(), events) : events,
+          consumed: false
+        });
+      }
       if (event.type === 'flush') {
         const events = detector.flush();
         send({

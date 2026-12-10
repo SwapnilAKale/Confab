@@ -12,15 +12,24 @@ const MAX_RECORDING_MS = 10 * 60 * 1000;
 //   Confab's own playback (self-echo.cjs: Confab knows what it plays, learns how its speakers' sound comes back into the
 //   microphone, and does not take that for the user). The detector's own timings cannot decide this: its first report
 //   already includes 0.75 s of pre-speech audio, and it keeps reporting speech for 0.5 s after any sound ends.
-// - Echo (ownWords): losing a word the user said is worse than sending a bit of echo. Only the part of a turn before the
-//   user started talking is ever cut, and a whole turn is dropped only when its words are the ones being read aloud at
-//   that moment. The recogniser mishears echo, so words are compared loosely.
+// - Playback gate (1B) + Speaker barge-in (Fix B): while a reply is actively playing on speakers (plus
+//   PLAYBACK_GATE_TAIL_MS after WASAPI drains), capture VAD/ASR is gated off so reply echo and non-interrupting sounds
+//   never enter transcription. Only barge-in monitoring (strict VAD + VoiceMeter) stays live:
+//   * On earphones/headphones (!SelfEcho.hasSpeakerEcho), barge-in opens the gate immediately with a short pre-roll
+//     (BARGE_IN_PREROLL_S, refined from VoiceMeter.talkedFrom within BARGE_IN_PREROLL_MIN_S..BARGE_IN_PREROLL_MAX_S)
+//     so opening words are preserved full-duplex.
+//   * On speakers (SelfEcho.hasSpeakerEcho), barge-in cuts playback immediately, plays a soft tick, keeps the gate
+//     closed for SPEAKER_BARGE_IN_TAIL_MS to discard the overlapping trigger audio and speaker decay, then opens cleanly
+//     with no pre-roll so the user's words are captured in silence with zero echo distortion.
+// - Echo (ownWords): backstop for turns overlapping a reply (for example the short pre-roll after a barge-in, or a mock
+//   engine without a VAD gate). Only the part of a turn before the user started talking is ever cut, and a whole turn is
+//   dropped only when its words overwhelmingly match what was being read aloud.
 //   ECHO_SHARE: a turn is the reply's echo when at least this share of its words are, unless OWN_RUN words in a row are not.
-//   ECHO_DELAY_MS: the longest an echoed word is heard after it was read.
-//   LAST_ECHO_MS: whatever starts this much later than the reply's last word (after the echo's delay, where it is known) is
-//   the user: people often answer a question with its last word.
-//   UNKNOWN_ECHO_SHARE: where the echo is not known (Windows' echo cancelling on a laptop's speakers), a turn is the echo
-//   when at least this share of its words are what the reply was saying as they were heard.
+//   ECHO_DELAY_MS: the longest an echoed word is heard after it was read (matches SelfEcho MAX_DELAY_MS).
+//   LAST_ECHO_MS / UNKNOWN_LAST_ECHO_MS: whatever starts this much later than the reply's end (plus the echo's delay, or
+//   UNKNOWN_LAST_ECHO_MS when the echo delay is unknown) is the user: people often answer a question with its last word.
+//   UNKNOWN_ECHO_SHARE: a turn whose words match what the reply was saying at least this strongly is dropped as echo even
+//   when a false loudness spike or Windows AEC leak interrupted playback.
 //   ECHO_OPENING: where the echo is not known, at least this many of the reply's words in a row must open a turn to be cut
 //   from it.
 //   READ_SLACK_MS: the moment a word was read is estimated from its place in its piece, and may be this far off.
@@ -46,8 +55,9 @@ const MAX_RECORDING_MS = 10 * 60 * 1000;
 const VOICE_IDLE_MS = 10 * 60 * 1000,
   ECHO_SHARE = 0.5,
   OWN_RUN = 4,
-  ECHO_DELAY_MS = 500,
+  ECHO_DELAY_MS = 1000,
   LAST_ECHO_MS = 200,
+  UNKNOWN_LAST_ECHO_MS = 350,
   ECHO_OPENING = 3,
   UNKNOWN_ECHO_SHARE = 0.7,
   READ_SLACK_MS = 600,
@@ -62,6 +72,12 @@ const VOICE_IDLE_MS = 10 * 60 * 1000,
   ),
   VOICE_FIRST_UNIT = 30,
   BARGE_IN_LEAD_MS = 400,
+  PLAYBACK_GATE_TAIL_MS = 400,
+  SPEAKER_BARGE_IN_TAIL_MS = 250,
+  BARGE_IN_PREROLL_S = 0.7,
+  BARGE_IN_PREROLL_MIN_S = 0.45,
+  BARGE_IN_PREROLL_MAX_S = 1.0,
+  BARGE_IN_ONSET_MARGIN_S = 0.25,
   RESUME_QUIET_MS = 2500,
   RESUME_ACTIVE_MS = 600,
   SENTENCE_END_MS = 250,
@@ -73,6 +89,7 @@ module.exports = {
   OWN_RUN,
   ECHO_DELAY_MS,
   LAST_ECHO_MS,
+  UNKNOWN_LAST_ECHO_MS,
   ECHO_OPENING,
   UNKNOWN_ECHO_SHARE,
   READ_SLACK_MS,
@@ -82,6 +99,12 @@ module.exports = {
   SHORT_ANSWERS,
   VOICE_FIRST_UNIT,
   BARGE_IN_LEAD_MS,
+  PLAYBACK_GATE_TAIL_MS,
+  SPEAKER_BARGE_IN_TAIL_MS,
+  BARGE_IN_PREROLL_S,
+  BARGE_IN_PREROLL_MIN_S,
+  BARGE_IN_PREROLL_MAX_S,
+  BARGE_IN_ONSET_MARGIN_S,
   RESUME_QUIET_MS,
   RESUME_ACTIVE_MS,
   SENTENCE_END_MS,

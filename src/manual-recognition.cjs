@@ -252,6 +252,11 @@ function startManualRecognition(modelRoot, send) {
         if (s && !s.closed) s.vad.push(new Float32Array(e.samples));
         else send({ type: 'consumed', epoch, sampleCount: e.samples.byteLength / 4 });
       }
+      if (e.type === 'playback-gate') {
+        const s = streams.get(e.captureId);
+        if (s && !s.closed)
+          s.vad.setGate(e.active === true, { bargeIn: e.bargeIn === true, prerollSeconds: e.prerollSeconds });
+      }
       if (e.type === 'capture-close') {
         const s = streams.get(e.captureId);
         if (s && !s.closing) {
