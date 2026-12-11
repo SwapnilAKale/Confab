@@ -2,7 +2,7 @@
 
 What changed in each version of Confab, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the dates of each release's commit.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-12
 
 ### Added
 
@@ -14,6 +14,12 @@ What changed in each version of Confab, newest first. The layout follows [Keep a
 ### Changed
 
 - Dictation and talk-back no longer warn **Focus moved** when the app moves the cursor by itself while they record, as agent apps do when a new session gets its first message. They now follow that move to the new message box, as voice mode already did. A move you make yourself, with a click or a key, still shows the warning, as does a move to another app or to another kind of box.
+- **Cancel (`Ctrl+Shift+0`)** never ends voice mode. It stops a reply that is being read and clears speech not yet sent, however often it is pressed; press **Ctrl+Shift+6** to end voice mode. (In 1.0.1 it still ended voice mode when no reply was playing.)
+- **Ctrl+Shift+6** shows **○ Starting…** the moment it is pressed, instead of after the check of the text box.
+
+### Fixed
+
+- The voice mode badge no longer stays on **○ Voice — waiting for you to speak** while you are already speaking: right after voice mode opens, while the speech models are still loading, and when you speak softly.
 
 ## [1.0.1] - 2026-12-11
 
