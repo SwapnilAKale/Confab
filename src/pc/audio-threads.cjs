@@ -49,8 +49,15 @@ class ThreadedAudio extends EventEmitter {
     super();
     this.on('error', () => {});
     this.streams = 0;
+    this.streamStarts = new Map();
     this.playback = new Channel(e => {
-      if (e.type === 'error') this.emit('error', Object.assign(Error(e.message), { code: 'native_audio' }));
+      if (e.type === 'stream-started') {
+        const cb = this.streamStarts.get(e.sid);
+        this.streamStarts.delete(e.sid);
+        try {
+          cb?.(e.at);
+        } catch {}
+      } else if (e.type === 'error') this.emit('error', Object.assign(Error(e.message), { code: 'native_audio' }));
     }, 'playback');
     this.capture = new Channel(e => {
       if (e.type === 'pcm') this.onData?.(Buffer.from(e.data));
@@ -99,15 +106,20 @@ class ThreadedAudio extends EventEmitter {
   stopPlayback() {
     this.playback.send('stopPlayback');
   }
-  stream(rate) {
+  stream(rate, { onStart } = {}) {
     const sid = ++this.streams;
+    if (onStart) this.streamStarts.set(sid, onStart);
     this.playback.send('streamOpen', [sid, rate]);
     return {
       write: pcm => this.playback.send('streamWrite', [sid, pcm]),
-      end: () => this.playback.call('streamEnd', [sid])
+      end: () =>
+        this.playback.call('streamEnd', [sid]).finally(() => {
+          this.streamStarts.delete(sid);
+        })
     };
   }
   async close() {
+    this.streamStarts.clear();
     await Promise.all([this.playback.close(), this.capture.close()]);
   }
 }
@@ -148,7 +160,7 @@ if (!threads.isMainThread && threads.workerData?.audioThread) {
     errorCue: () => audio.errorCue(),
     stopPlayback: () => audio.stopPlayback(),
     streamOpen: (sid, rate) => {
-      streams.set(sid, audio.stream(rate));
+      streams.set(sid, audio.stream(rate, { onStart: at => port.postMessage({ type: 'stream-started', sid, at }) }));
     },
     streamWrite: (sid, pcm) => streams.get(sid)?.write(Buffer.from(pcm)),
     streamEnd: async sid => {

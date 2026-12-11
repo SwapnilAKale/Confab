@@ -84,6 +84,7 @@ function settings(dir = profileDir()) {
       ? Math.max(600000, Math.min(86400000, value.talkbackCapMs))
       : 7200000,
     voiceInterrupt: value.voiceInterrupt !== false,
+    speakerMode: value.speakerMode === true,
     muteTap: value.muteTap !== false,
     cameraMode: value.cameraMode === true,
     cameraPreview: value.cameraPreview !== false,

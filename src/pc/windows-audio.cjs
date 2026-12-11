@@ -201,7 +201,7 @@ class WindowsAudio extends EventEmitter {
   }
   // One device handle for a whole reply. Buffers written while earlier ones play are queued
   // back to back by the driver; reopening the device per WAV costs ~0.75 s on the development PC.
-  stream(rate = 24000) {
+  stream(rate = 24000, { onStart } = {}) {
     const generation = this.playGeneration,
       pending = [],
       size = this.k.sizeof(this.header);
@@ -217,7 +217,8 @@ class WindowsAudio extends EventEmitter {
       const handle = this.open('Out', rate),
         blocks = [];
       this.output = handle;
-      let deadline = Date.now() + 10000;
+      let deadline = Date.now() + 10000,
+        started = false;
       try {
         for (;;) {
           if (generation !== this.playGeneration) break;
@@ -227,6 +228,12 @@ class WindowsAudio extends EventEmitter {
             blocks.push(b);
             this.check(this.fn.OutPrepareHeader(handle, b.pointer, size), 'Prepare speakers');
             this.check(this.fn.OutWrite(handle, b.pointer, size), 'Play speakers');
+            if (!started) {
+              started = true;
+              try {
+                onStart?.(Date.now());
+              } catch {}
+            }
           }
           while (blocks.length && this.k.decode(blocks[0].pointer, this.header).flags & 1) {
             const b = blocks.shift();

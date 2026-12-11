@@ -488,6 +488,19 @@ test('WindowsTextInput: separating space, pasteVerified, and mid-paste hotkey st
   assert.equal(rCancelled.status, 'rejected');
   assert.equal(rCancelled.reason, 'not_armed');
   assert.equal(boxValue, 'Fresh. While stopping.', 'cancelled paste did not touch the box');
+
+  // In a camera-mode session (sessionKept, set by the controller) Cancel keeps the recording and its target box.
+  input.sessionKept = () => true;
+  await input.hotkey(2);
+  await input.armed;
+  const keptTarget = input.target;
+  assert.ok(keptTarget);
+  await input.hotkey(3);
+  assert.deepEqual(events.at(-1), ['disarmed', { recording: false, voice: false, kept: true }]);
+  assert.equal(input.recording, true, 'still recording after Cancel');
+  assert.equal(input.target, keptTarget, 'the target box is kept');
+  await input.hotkey(2);
+  assert.deepEqual(events.at(-1), ['capture', { action: 'end' }], 'the dictation key still ends it');
 });
 
 test('camera mode badge states, slow camera never delays mic, and fail-closed camera error stops session', async t => {
@@ -567,7 +580,8 @@ test('voice mode is unchanged when cameraMode is enabled', async t => {
 
 test('tray menu and resident service toggle cameraMode and persist only cameraMode', async t => {
   const { actionForMenuId } = require('../src/pc/windows-tray-native.cjs');
-  assert.equal(actionForMenuId(23), 'cameraMode');
+  assert.equal(actionForMenuId(24), 'cameraMode');
+  assert.equal(actionForMenuId(23), 'speakerMode', 'Speaker mode keeps the id it was released with');
 
   if (process.platform === 'win32') {
     const profile = scratch('cam-resident');
@@ -1058,7 +1072,7 @@ test('built-in camera preview: non-activating EX_STYLE, no-network worker, setti
   assert.ok(firstReq && firstReq[1].includes('no-network.cjs'), 'preview worker disables networking first');
 
   const { actionForMenuId } = require('../src/pc/windows-tray-native.cjs');
-  assert.equal(actionForMenuId(24), 'cameraPreview');
+  assert.equal(actionForMenuId(25), 'cameraPreview');
 
   // CameraPool streams preview frames when enabled, hides on stop, and never creates preview when disabled.
   const { createCameraPool } = require('../src/pc/camera-session.cjs');
@@ -1488,16 +1502,20 @@ test('Stage 4 fix (Condition 1 & cancel/stop): audioTime & muteFromSample use mi
   state.emit({ type: 'capture-done' });
   await wait(20);
 
-  // Session 2: Ctrl+Shift+0 cancel (disarm) MUST discard the FIFO without forwarding it.
+  // Session 2: Ctrl+Shift+0 never ends a camera session (cancelCameraOnly), so the FIFO keeps its audio in order.
   state.audioChunks.length = 0;
   input.emit('capture', { action: 'start', talkback: false });
   await c.actions;
   state.onData(chunk100ms(5000));
   state.onData(chunk100ms(6000));
-  assert.equal(state.audioChunks.length, 0, '200 ms held in FIFO before cancel');
+  assert.equal(state.audioChunks.length, 0, '200 ms held in FIFO before the press');
   input.emit('disarmed', { reason: 'shortcut' });
   await c.actions;
-  assert.equal(state.audioChunks.length, 0, 'Ctrl+Shift+0 cancel discards the FIFO without forwarding to engine');
+  assert.equal(state.cancelled, 0, 'Ctrl+Shift+0 does not cancel the camera session');
+  assert.equal(c.status().camera.on, true);
+  // A session that is cancelled (a failure, or Confab closing) MUST discard the FIFO without forwarding it.
+  await c.cancelCapture({ discard: true });
+  assert.equal(state.audioChunks.length, 0, 'cancelling discards the FIFO without forwarding to engine');
   assert.equal(state.cancelled, 1);
 });
 
@@ -3016,4 +3034,285 @@ test('tray menu stays open after toggle/setting clicks and closes on dialogs or 
   await wait(10);
   assert.deepEqual(reopened, [{ pos: { x: 1420, y: 980 }, opts: { reopen: true } }]);
   assert.equal(fake.pendingReopen, null);
+});
+
+test('camera mode reads a reply aloud while the session stays open; the microphone follows Speaker mode; normal dictation still holds replies', async t => {
+  const pcm = value => {
+    const b = Buffer.alloc(1600 * 2);
+    for (let i = 0; i < 1600; i++) b.writeInt16LE(value, i * 2);
+    return b;
+  };
+  const silent = b => b.every(byte => byte === 0);
+  // Fake speech: playback lasts until the test lets it finish.
+  const fakeSpeech = ({ engine, audio }) => {
+    const speech = { started: 0, finish: null };
+    engine.synthesize = async (text, { onChunk }) => {
+      onChunk(Buffer.from(text));
+      return [];
+    };
+    audio.playWav = () => {
+      speech.started++;
+      return new Promise(resolve => (speech.finish = resolve));
+    };
+    return speech;
+  };
+
+  // 1. Speaker mode on, no delay line: the reply plays without the session being stopped, and the microphone is muted.
+  const cam = makeController(t, { cameraMode: true, cameraAudioDelayMs: 0 });
+  const speech = fakeSpeech(cam);
+  cam.c.setSpeakerMode(true);
+  await cam.c.ready();
+  cam.input.emit('capture', { action: 'start', talkback: true });
+  await cam.c.actions;
+  cam.state.emit(turn('Why do the tokens expire early', 0, 2));
+  await wait(20);
+  assert.equal(cam.state.inserts.length, 1);
+  cam.state.onData(pcm(1000));
+  assert.equal(silent(cam.state.audioChunks.at(-1)), false, 'the microphone is live before the reply');
+
+  assert.equal(cam.c.reply('The clock on the server is wrong.'), true);
+  await wait(60);
+  assert.equal(speech.started, 1, 'the reply plays while the camera session is still open');
+  assert.equal(cam.c.lastSpeech.state, 'playing');
+  assert.equal(cam.c.status().camera.on, true, 'the session was not ended to play it');
+  assert.equal(cam.state.stops, 0, 'the microphone stream stays open');
+  assert.equal(cam.c.status().camera.replyMuted, true);
+  assert.equal(cam.c.badgeState().name, 'pasted', 'the Pasted flash of the piece just pasted is shown first');
+  cam.state.onData(pcm(2000));
+  assert.equal(silent(cam.state.audioChunks.at(-1)), true, 'the reply never reaches the recogniser');
+  assert.equal(cam.state.audioChunks.at(-1).length, 3200, 'muted audio keeps its length, so timings stay exact');
+
+  // The reply ends: the microphone opens after the tail, never at once.
+  speech.finish();
+  await wait(60);
+  assert.equal(cam.c.lastSpeech.state, 'completed');
+  cam.state.onData(pcm(3000));
+  assert.equal(silent(cam.state.audioChunks.at(-1)), true, 'still muted during the tail after the reply');
+  await wait(450);
+  assert.equal(cam.c.status().camera.replyMuted, false);
+  cam.state.onData(pcm(4000));
+  assert.equal(silent(cam.state.audioChunks.at(-1)), false, 'the microphone is live again after the reply');
+
+  // The next piece is pasted as usual, and a second reply is read too.
+  cam.state.emit(turn('and how do I fix it', 20, 22));
+  await wait(20);
+  assert.equal(cam.state.inserts.length, 2, 'dictation goes on in the same session');
+  assert.equal(cam.c.reply('Set the time with NTP.'), true);
+  await wait(60);
+  assert.equal(speech.started, 2);
+  assert.equal(cam.c.status().camera.replyMuted, true);
+  speech.finish();
+  await wait(520);
+  assert.equal(cam.c.status().camera.replyMuted, false);
+  assert.equal(cam.c.status().camera.on, true);
+
+  // 2. Speaker mode on, with the 250 ms delay line: the reply's start and end are exact in microphone samples. What
+  // was said before the reply started still passes, and ending the mute never lets through reply audio still in the
+  // delay line.
+  const delayed = makeController(t, { cameraMode: true, cameraAudioDelayMs: 250 });
+  const delayedSpeech = fakeSpeech(delayed);
+  delayed.c.setSpeakerMode(true);
+  await delayed.c.ready();
+  delayed.input.emit('capture', { action: 'start', talkback: true });
+  await delayed.c.actions;
+  for (const value of [100, 200, 300]) delayed.state.onData(pcm(value)); // 0.0-0.3 s: the user, before the reply
+  assert.equal(delayed.c.reply('A short answer.'), true);
+  await wait(60);
+  assert.equal(delayedSpeech.started, 1);
+  assert.equal(delayed.c.badgeState().name, 'camera-speaking');
+  assert.equal(describe({ name: 'camera-speaking' }).label, '♪ Speaking — muted');
+  for (const value of [400, 500, 600]) delayed.state.onData(pcm(value)); // 0.3-0.6 s: the reply
+  delayedSpeech.finish();
+  await wait(520);
+  assert.equal(delayed.c.status().camera.replyMuted, false);
+  assert.equal(delayed.c.badgeState().name, 'camera-talkback');
+  for (const value of [700, 800, 900, 1000]) delayed.state.onData(pcm(value)); // 0.6-1.0 s: the user again
+  delayed.input.emit('capture', { action: 'end' });
+  await delayed.c.actions;
+  assert.deepEqual(
+    delayed.state.audioChunks.map(b => b.readInt16LE(0)),
+    [100, 200, 300, 0, 0, 0, 700, 800, 900, 1000],
+    'only the samples recorded while the reply played are silenced'
+  );
+
+  // 3. Speaker mode off (earphones): the reply plays and the microphone stays open, so dictation goes on over it.
+  const open = makeController(t, { cameraMode: true, cameraAudioDelayMs: 0 });
+  const openSpeech = fakeSpeech(open);
+  await open.c.ready();
+  open.input.emit('capture', { action: 'start', talkback: true });
+  await open.c.actions;
+  assert.equal(open.c.reply('You can talk over this one.'), true);
+  await wait(60);
+  assert.equal(openSpeech.started, 1, 'the reply plays while the session is open');
+  assert.equal(open.c.status().camera.replyMuted, false, 'no mute without Speaker mode');
+  assert.equal(open.c.badgeState().name, 'camera-talkback');
+  open.state.onData(pcm(1000));
+  assert.equal(silent(open.state.audioChunks.at(-1)), false, 'the microphone stays open while the reply plays');
+  open.state.emit(turn('said over the reply', 0, 0.1));
+  await wait(20);
+  assert.equal(open.state.inserts.length, 1, 'and what is said over it is pasted');
+  openSpeech.finish();
+  await wait(20);
+
+  // 4. Camera mode off: a reply still waits for the dictation to end, exactly as before.
+  const plain = makeController(t, { cameraMode: false });
+  const plainSpeech = fakeSpeech(plain);
+  plain.c.setSpeakerMode(true);
+  await plain.c.ready();
+  plain.input.emit('capture', { action: 'start', talkback: true });
+  await plain.c.actions;
+  assert.equal(plain.c.reply('This waits for the recording.'), true);
+  await wait(120);
+  assert.equal(plainSpeech.started, 0, 'normal dictation holds the reply while recording');
+  assert.equal(plain.c.lastSpeech.state, 'queued');
+  plain.state.onData(pcm(1000));
+  assert.equal(silent(plain.state.audioChunks.at(-1)), false, 'normal dictation is never muted');
+  plain.input.emit('capture', { action: 'end' });
+  await plain.c.actions;
+  plain.state.emit({ type: 'capture-done' });
+  await wait(120);
+  assert.equal(plainSpeech.started, 1, 'the held reply plays once the dictation has ended');
+  plainSpeech.finish();
+  await wait(20);
+});
+
+test('Ctrl+Shift+0 never ends a camera-mode session: it stops a reply, discards what is not pasted yet, or resumes a stopped reply', async t => {
+  const pcm = value => {
+    const b = Buffer.alloc(1600 * 2);
+    for (let i = 0; i < 1600; i++) b.writeInt16LE(value, i * 2);
+    return b;
+  };
+  const silent = b => b.every(byte => byte === 0);
+  let verdict = null; // when set, the camera's answer for the next piece waits for the test
+  const { c, state, input, engine, audio, gate } = makeController(t, {
+    cameraMode: true,
+    cameraAudioDelayMs: 0,
+    cameraFactory: () => ({
+      start({ onState }) {
+        onState('ready');
+      },
+      acceptTurn: () => (verdict ? verdict.promise : { accept: true }),
+      stop() {},
+      close() {}
+    })
+  });
+  const speech = { started: 0, finish: null };
+  engine.synthesize = async (text, { onChunk }) => {
+    onChunk(Buffer.from(text));
+    return [];
+  };
+  audio.playWav = () => {
+    speech.started++;
+    return new Promise(resolve => (speech.finish = resolve));
+  };
+  audio.stopPlayback = () => speech.finish?.();
+  c.setSpeakerMode(true);
+  await c.ready();
+  assert.equal(input.sessionKept(), false, 'no camera session yet');
+  input.emit('capture', { action: 'start', talkback: true });
+  await c.actions;
+  assert.equal(input.sessionKept(), true, 'the input is told that Cancel keeps this session');
+  const press = async () => {
+    input.emit('disarmed', { recording: false, voice: false, kept: true });
+    await c.actions;
+    await wait(10);
+  };
+  const open = message => {
+    assert.equal(c.status().camera.on, true, message + ': the session is still open');
+    assert.equal(state.cancelled, 0, message + ': the recording was not cancelled');
+    assert.equal(state.stops, 0, message + ': the microphone stream stays open');
+  };
+
+  // Nothing to stop, discard or resume: a soft tick, nothing else.
+  await press();
+  open('idle press');
+  assert.equal(state.cues.at(-1), 'tick');
+  assert.equal(state.turnFlushes, 0);
+
+  // A pasted piece, with its talk-back waiting for the message to be sent.
+  state.emit(turn('Why do the tokens expire early', 0, 0.2));
+  await wait(20);
+  assert.equal(state.inserts.length, 1);
+  assert.equal(gate.status().pending, 'dictation');
+
+  // 1. A reply is being read: the press stops only the reply, and the microphone opens after the tail.
+  assert.equal(c.reply('The clock on the server is wrong. Set it with NTP. Then restart the service.'), true);
+  await wait(60);
+  assert.equal(speech.started, 1);
+  assert.equal(c.status().camera.replyMuted, true);
+  await press();
+  open('press while a reply plays');
+  assert.equal(c.lastSpeech.state, 'cancelled');
+  assert.equal(state.cues.at(-1), 'tick');
+  assert.equal(state.inserts.length, 1, 'text already pasted is left alone');
+  assert.equal(gate.status().pending, 'dictation', 'the waiting talk-back is left alone');
+  await wait(450);
+  assert.equal(c.status().camera.replyMuted, false, 'the microphone opens once the stopped reply has died away');
+  state.onData(pcm(1000));
+  assert.equal(silent(state.audioChunks.at(-1)), false);
+
+  // 2. Dictated but not pasted yet: the turn still being spoken is ended at its next pause and dropped whole.
+  for (let i = 0; i < 10; i++) state.onData(pcm(1000)); // the microphone is now 1.1 s into the session
+  state.emit({ type: 'activity' });
+  await press();
+  open('press while speaking');
+  assert.equal(state.cues.at(-1), 'disarmCue', 'the cancel cue says something was thrown away');
+  assert.equal(state.turnFlushes, 1, 'the turn is ended at its next pause instead of after the full settle');
+  assert.equal(speech.started, 1, 'a press that discards does not resume the reply');
+  for (let i = 0; i < 10; i++) state.onData(pcm(1000)); // 2.1 s
+  state.emit(turn('no scrap that', 0.6, 2.0));
+  await wait(20);
+  assert.equal(state.inserts.length, 1, 'the turn that was being spoken at the press is not pasted');
+  // What is said after it is pasted as usual.
+  for (let i = 0; i < 20; i++) state.onData(pcm(1000)); // 4.1 s
+  state.emit(turn('and how do I fix it', 3.0, 4.0));
+  await wait(20);
+  assert.equal(state.inserts.length, 2);
+  assert.equal(state.inserts[1].text, 'and how do I fix it');
+
+  // A long turn that arrives in 24 s parts is dropped whole too, whichever part the press fell in.
+  for (let i = 0; i < 10; i++) state.onData(pcm(1000)); // 5.1 s
+  state.emit({ type: 'activity' });
+  state.emit(turn('first part of a long one', 4.5, 5.0, 'length-limit'));
+  await press();
+  for (let i = 0; i < 10; i++) state.onData(pcm(1000)); // 6.1 s
+  state.emit(turn('second part', 5.0, 5.5, 'length-limit'));
+  state.emit(turn('and its end', 5.5, 6.0));
+  await wait(20);
+  assert.equal(state.inserts.length, 2, 'no part of the discarded long turn is pasted');
+
+  // A piece that has ended but is still waiting for the camera's answer is dropped as well.
+  let release;
+  verdict = { promise: new Promise(r => (release = r)) };
+  for (let i = 0; i < 20; i++) state.onData(pcm(1000)); // 8.1 s
+  state.emit(turn('waiting for the camera', 7.0, 8.0));
+  await wait(20);
+  assert.equal(state.inserts.length, 2, 'not pasted yet');
+  await press();
+  assert.equal(state.cues.at(-1), 'disarmCue');
+  release({ accept: true });
+  verdict = null;
+  await wait(20);
+  assert.equal(state.inserts.length, 2, 'the waiting piece is not pasted after the press');
+  assert.equal(gate.status().pending, 'dictation', 'the talk-back for the pasted text is still waiting');
+
+  // 3. Nothing playing and nothing to discard: the press resumes the stopped reply.
+  await press();
+  open('press that resumes');
+  await wait(60);
+  assert.equal(speech.started, 2, 'the stopped reply is read again from where it stopped');
+  assert.equal(c.lastSpeech.state, 'playing');
+  speech.finish();
+  await wait(520);
+
+  // However often it is pressed, the session stays; only the dictation key ends it.
+  for (let i = 0; i < 4; i++) await press();
+  open('repeated presses');
+  input.emit('capture', { action: 'end' });
+  await c.actions;
+  assert.equal(state.ends, 1, 'Ctrl+Shift+8 or 7 ends the session');
+  state.emit({ type: 'capture-done' });
+  await wait(20);
+  assert.equal(c.status().camera.on, false);
+  assert.equal(input.sessionKept(), false);
 });

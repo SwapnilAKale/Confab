@@ -8,6 +8,12 @@
 const DEFAULTS = Object.freeze({ threshold: 0.3, preSpeechSeconds: 0.75, minSilenceSeconds: 0.5 });
 const RANGES = { threshold: [0.05, 0.95], preSpeechSeconds: [0, 2], minSilenceSeconds: [0.1, 2] };
 const ENV = 'CONFAB_VAD';
+// Voice mode: speech stops a reply only when the detector is this sure, or at the user's own higher threshold. The echo of
+// a reply passes 0.3 far more often; words are still captured at the threshold above, so a soft first word is not lost.
+const INTERRUPT_THRESHOLD = 0.5;
+function interruptThreshold(value) {
+  return Math.max(INTERRUPT_THRESHOLD, resolve(value).threshold);
+}
 function resolve(value) {
   const v = value && typeof value === 'object' && !Array.isArray(value) ? value : {},
     out = {};
@@ -29,4 +35,4 @@ function fromEnv(env = process.env) {
     return resolve();
   }
 }
-module.exports = { DEFAULTS, RANGES, resolve, toEnv, fromEnv };
+module.exports = { DEFAULTS, RANGES, INTERRUPT_THRESHOLD, resolve, interruptThreshold, toEnv, fromEnv };

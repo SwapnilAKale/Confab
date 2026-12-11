@@ -137,11 +137,11 @@ class LazySpeechEngine extends EventEmitter {
       c.options
     );
     while (!this.closed && this.capture === c) {
-      if (c.queue.length && (engine.pendingSamples || 0) < 16000 * 20) {
+      if (c.queue.length && (c.queue[0].gate || (engine.pendingSamples || 0) < 16000 * 20)) {
         const item = c.queue.shift();
-        if (item && item.flushTurn) {
-          engine.flushTurn?.(c.id);
-        } else {
+        if (item.gate) engine.playbackGate?.(c.id, item.active, item.options);
+        else if (item.flushTurn) engine.flushTurn?.(c.id);
+        else {
           c.bytes -= item.length;
           engine.audio(c.id, item);
         }
@@ -163,6 +163,12 @@ class LazySpeechEngine extends EventEmitter {
     const c = this.capture;
     if (!c || c.id !== id || c.options?.camera !== true) return;
     c.queue.push({ flushTurn: true });
+    this.touch();
+  }
+  playbackGate(id, active, options = {}) {
+    const c = this.capture;
+    if (!c || c.id !== id) return;
+    c.queue.push({ gate: true, active: active === true, options });
     this.touch();
   }
   end(id) {

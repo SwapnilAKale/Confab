@@ -198,6 +198,17 @@ test('bundled English word list loads standalone and segments compound developer
   );
 });
 
+test('the -s form of a known word is read as a word, abbreviations are still spelled out', () => {
+  const { normalizeDevText } = require('../src/pc/dev-text.cjs');
+  assert.equal(
+    normalizeDevText('He wants it. It puts fonts in apps and blogs. That gets it. Gets.'),
+    'He wants it. It puts fonts in apps and blogs. That gets it. Gets.'
+  );
+  assert.equal(
+    normalizeDevText('urls, pcs, ids, dbs, SDKs, the HTTP API'),
+    'U-R-L-S, P-C-S, I-D-S, D-B-S, S-D-K-S, the H-T-T-P A-P-I'
+  );
+});
 test('missing word list degrades safely without spelling out ordinary English words', () => {
   const sample = "Hello, this is Confab reading your agent's reply aloud.";
   assert.equal(

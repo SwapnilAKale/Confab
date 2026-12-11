@@ -23,10 +23,11 @@ if (mode === 'vad') {
             voice: process.env.VOICE_TURN_VOICE === '1'
           })
         });
-  const detector = require('./silero-segmenter.cjs').createSegmenter(
-    modelRoot,
-    require('./vad-settings.cjs').fromEnv()
-  );
+  const vadSettings = require('./vad-settings.cjs').fromEnv(),
+    detector = require('./silero-segmenter.cjs').createSegmenter(modelRoot, vadSettings, {
+      interruptThreshold:
+        process.env.VOICE_TURN_VOICE === '1' ? require('./vad-settings.cjs').interruptThreshold(vadSettings) : null
+    });
   const cameraMode = process.env.VOICE_TURN_CAMERA === '1';
   let pendingTurnFlushId = null;
   send({ type: 'ready' });
@@ -65,6 +66,17 @@ if (mode === 'vad') {
         } else {
           pendingTurnFlushId = context.group.id;
         }
+      }
+      if (event.type === 'gate') {
+        const events = detector.setGate(event.active === true, {
+          bargeIn: event.bargeIn === true,
+          prerollSeconds: event.prerollSeconds
+        });
+        send({
+          type: 'vad-events',
+          events: context ? context.push(new Float32Array(), events) : events,
+          consumed: false
+        });
       }
       if (event.type === 'flush') {
         pendingTurnFlushId = null;

@@ -124,8 +124,9 @@ const MENU_ACTIONS = Object.freeze({
   18: 'voice',
   20: 'replayLast',
   22: 'resumeLast',
-  23: 'cameraMode',
-  24: 'cameraPreview',
+  23: 'speakerMode',
+  24: 'cameraMode',
+  25: 'cameraPreview',
   ...Object.fromEntries(MODES.map(([id, mode]) => [id, 'mode:' + mode])),
   ...Object.fromEntries(SPEED_ITEMS.map(s => [s.menuId, 'speed:' + s.speed]))
 });
@@ -353,6 +354,7 @@ class NativeTray {
         ...MODES.map(([id, mode, label]) => [0x200 | (this.state.readMode === mode ? 8 : 0), id, label]),
         [0x800, 0, null],
         [this.state.fullReply ? 8 : 0, 11, 'Read full reply'],
+        [this.state.speakerMode ? 8 : 0, 23, 'Speaker mode (prevent echo)'],
         [this.state.hasLastReply ? 0 : 1, 20, 'Replay last reply'],
         [this.state.canResumeReply ? 0 : 1, 22, 'Resume stopped reply'],
         [0x800, 0, null],
@@ -363,14 +365,18 @@ class NativeTray {
         ...rows,
         ...(rows.length ? [[0x800, 0, null]] : []),
         [this.state.paused ? 8 : 0, 2, 'Pause hotkeys'],
-        [(this.state.voice?.muted ? 8 : 0) | (this.state.voice?.on ? 0 : 1), 14, 'Mute voice mode (tap Ctrl+Shift)']
+        [
+          (this.state.voice?.muted ? 8 : 0) | (this.state.voice?.on && !this.state.voice?.muteLocked ? 0 : 1),
+          14,
+          'Mute voice mode (tap Ctrl+Shift)'
+        ]
       ]);
       addItems([
         [this.state.badge === false ? 0 : 8, 7, 'Status badge near pointer'],
         ...('cameraMode' in this.state
           ? [
-              [this.state.cameraMode ? 8 : 0, 23, 'Camera mode'],
-              ...(this.state.cameraMode ? [[this.state.cameraPreview === false ? 0 : 8, 24, 'Camera preview']] : [])
+              [this.state.cameraMode ? 8 : 0, 24, 'Camera mode'],
+              ...(this.state.cameraMode ? [[this.state.cameraPreview === false ? 0 : 8, 25, 'Camera preview']] : [])
             ]
           : []),
         [0x800, 0, null],

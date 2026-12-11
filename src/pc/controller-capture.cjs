@@ -218,6 +218,8 @@ class DictationCapture {
       this.clearCameraTimers(capture);
       this.discardCameraFifo(capture);
     }
+    clearTimeout(capture?.gateTimer);
+    clearTimeout(capture?.listeningTimer);
     try {
       Promise.resolve(this.audio.stop()).catch(() => {});
     } catch {}
@@ -246,6 +248,8 @@ class DictationCapture {
       this.clearCameraTimers(capture);
       this.discardCameraFifo(capture);
     }
+    clearTimeout(capture?.gateTimer);
+    clearTimeout(capture?.listeningTimer);
     try {
       await this.audio.stop();
     } catch {}

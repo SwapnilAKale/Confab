@@ -65,7 +65,15 @@ class ContextTurns {
       this.overlapEnd = reason === 'length-limit' ? end : null;
     };
     for (const e of events) {
+      if (e.type === 'gate-open') {
+        if (this.group) {
+          this.group.open.clear();
+          if (!this.group.parts.length) this.group = null;
+        }
+        continue;
+      }
       if (e.type === 'activity') out.push(e);
+      if (e.gated) continue;
       if (!['activity', 'preview', 'segment'].includes(e.type) || !e.timing) continue;
       const start = Math.max(this.cut, this.input.start, Math.round(e.timing.start * RATE)),
         end = Math.min(this.input.end, Math.round(e.timing.end * RATE));

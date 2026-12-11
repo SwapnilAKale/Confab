@@ -6,7 +6,7 @@ const {
     CAMERA_AUDIO_DELAY_MS,
     LOOK_AWAY_FLUSH_DELAY_MS
   } = require('./controller-constants.cjs'),
-  { shortReason, joinWavs, pauseExpected, voiceUnits, trimEcho } = require('./controller-helpers.cjs');
+  { shortReason, joinWavs, pauseExpected, voiceUnits } = require('./controller-helpers.cjs');
 const { DictationCapture } = require('./controller-capture.cjs'),
   { VoiceMode } = require('./controller-voice.cjs'),
   { CameraMode } = require('./controller-camera.cjs'),
@@ -49,9 +49,11 @@ class PcController {
     cameraMode = false,
     cameraFactory = null,
     bargeIn = true,
+    speakerMode = false,
     clock = Date.now
   }) {
     // bargeIn: speaking stops a reply in voice mode (settings voiceInterrupt). Off, only the keys stop it.
+    // speakerMode: user-selected speaker mode (settings speakerMode): keeps voice barge-in off so speakers never echo-cut.
     Object.assign(this, {
       engine,
       audio,
@@ -71,11 +73,13 @@ class PcController {
       lookAwayFlushDelayMs,
       cameraMode: cameraMode === true,
       cameraFactory,
-      bargeIn
+      bargeIn,
+      speakerMode
     });
     this.readAloud = true;
     this.pendingReplies = 0;
     this.replies = [];
+    this.read = [];
     // clock: time for the voice-mode loudness and self-echo timeline (tests use a simulated one).
     this.clock = clock;
     this.selfEcho = new SelfEcho({ clock });
@@ -124,6 +128,12 @@ class PcController {
       else if (e.ignored === 'recording') this.rejectPress('Finish the dictation first, then start voice mode.');
     });
     input.on('disarmed', e => this.disarm(e));
+    // Cancel in a camera-mode session never ends it (cancelCameraOnly), so the input keeps its recording and target.
+    input.sessionKept = () => !!this.capture?.camera && !this.capture.ending;
+    input.onVoiceStarting = starting => {
+      this.voiceStarting = starting === true;
+      this.refreshBadge();
+    };
     // Focus left (or returned to) the box where dictation started; recording continues either way.
     input.on('focus', e => {
       const c = this.capture;
@@ -160,10 +170,32 @@ class PcController {
     }
     if (!this.closed) this.state = 'ready';
   }
-  // Disarm: stop playback, clear queued replies, discard any recording (nothing is pasted) and cancel
-  // the pending talk-back. When nothing is active and a stopped reply is waiting, resume it instead.
-  // The disarm cue plays when a recording or talk-back was cancelled; otherwise a soft tick acknowledges the press.
+  // In voice mode, Cancel (Ctrl+Shift+0) never drops voice mode: it stops any active read-aloud, clears any
+  // unfinished partial speech or pending talk-back, and keeps voice mode open (even when pressed repeatedly).
+  cancelVoiceOnly() {
+    const c = this.capture;
+    if (!c?.voice || c.ending) return false;
+    const wasSpeaking = !!(this.lastSpeech && ['queued', 'synthesizing', 'playing'].includes(this.lastSpeech.state));
+    this.dropResume(c);
+    c.parts = [];
+    c.listening = false;
+    c.strongStreak = 0;
+    clearTimeout(c.listeningTimer);
+    if (wasSpeaking) this.cancelSpeech({ discardTail: true });
+    try {
+      this.onDisarm();
+    } catch {}
+    void this.cue('tick');
+    this.flash = null;
+    this.refreshBadge();
+    return true;
+  }
+  // Disarm: stop playback, clear queued replies, discard any one-shot dictation recording and cancel a waiting
+  // talk-back. In voice mode it never drops voice mode (see cancelVoiceOnly), and in a camera-mode session never the
+  // session (see cancelCameraOnly in controller-camera.cjs). When nothing is active and a stopped reply is waiting,
+  // resumes it instead.
   disarm() {
+    if (this.cancelVoiceOnly() || this.cancelCameraOnly()) return false;
     const cancelled = !!this.capture;
     const wasSpeaking = !!(this.lastSpeech && ['queued', 'synthesizing', 'playing'].includes(this.lastSpeech.state));
     this.actions = this.actions.then(() => this.cancelCapture({ discard: true })).catch(e => this.failCapture(e));
@@ -214,7 +246,8 @@ class PcController {
           name: c.muted ? 'voice-speaking-muted' : this.voiceBargeIn() ? 'voice-speaking' : 'voice-speaking-keys'
         };
       if (['queued', 'synthesizing'].includes(this.lastSpeech?.state)) return { name: 'preparing' };
-      return { name: c.muted ? 'voice-muted' : 'voice' };
+      // Open and waiting for speech, or listening to speech it hears (hearing in controller-voice.cjs).
+      return { name: c.muted ? 'voice-muted' : c.listening ? 'voice-listening' : 'voice' };
     }
     if (c?.camera) {
       if (!c.live) return { name: 'starting' };
@@ -222,6 +255,8 @@ class PcController {
       if (c.focusMoved) return { name: 'focus-moved' };
       if (c.cameraState === 'blocked') return { name: 'camera-blocked' };
       if (this.flash) return { name: this.flash, ...(this.flashReason ? { reason: this.flashReason } : {}) };
+      // A reply is being read aloud: the session stays open and its microphone is muted until the reply ends.
+      if (this.cameraReplyMuted(c)) return { name: 'camera-speaking' };
       if (c.cameraState === 'no-face') return { name: 'camera-no-face' };
       if (c.cameraState === 'looking-away') return { name: 'camera-away' };
       return { name: c.talkback ? 'camera-talkback' : 'camera' };
@@ -232,6 +267,7 @@ class PcController {
       return { name: c.talkback ? 'recording-talkback' : 'recording' };
     }
     if (c && this.state === 'transcribing') return { name: loading ? 'transcribing-loading' : 'transcribing' };
+    if (this.voiceStarting) return { name: 'starting' };
     if (this.flash) return { name: this.flash, ...(this.flashReason ? { reason: this.flashReason } : {}) };
     if (this.lastSpeech?.state === 'playing') return { name: 'speaking' };
     if (['queued', 'synthesizing'].includes(this.lastSpeech?.state)) return { name: 'preparing' };
@@ -298,7 +334,10 @@ class PcController {
         ? {
             on: true,
             muted: this.capture.muted === true,
+            muteLocked: this.muteLocked(this.capture),
+            playbackGated: this.capture.playbackGated === true,
             echoCancel: this.capture.echoCancel === true,
+            speakerMode: this.speakerMode === true,
             interrupt: this.voiceBargeIn(),
             resumePending: !!this.capture.resume,
             selfEcho: this.selfEcho.status()
@@ -310,10 +349,13 @@ class PcController {
             on: true,
             talkback: this.capture.talkback === true,
             state: this.capture.cameraState,
+            replyMuted: this.cameraReplyMuted(this.capture),
             pastedCount: this.capture.pastedCount
           }
         : { on: false },
       lastVoice: this.lastVoice || null,
+      // Voice mode: the last time focus left its box: what changed, and whether it was followed (an app's own change).
+      lastFocusChange: this.input?.lastFocusChange ?? null,
       lastError: this.lastError,
       notificationAccepted: this.notificationAccepted
     };
@@ -332,6 +374,10 @@ class PcController {
   setReadAloud(enabled) {
     this.readAloud = enabled;
     if (!enabled) this.cancelSpeech();
+  }
+  setSpeakerMode(enabled) {
+    this.speakerMode = enabled === true;
+    this.refreshBadge();
   }
   async close() {
     if (this.closed) return;
@@ -364,4 +410,4 @@ class PcController {
     addMethods(this.prototype, DictationCapture, VoiceMode, CameraMode, ReplySpeech);
   }
 }
-module.exports = { PcController, joinWavs, pauseExpected, voiceUnits, trimEcho };
+module.exports = { PcController, joinWavs, pauseExpected, voiceUnits };

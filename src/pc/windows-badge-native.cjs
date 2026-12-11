@@ -111,10 +111,12 @@ const STATES = {
   failed: { label: '✕ Failed', color: [110, 20, 20] },
   preparing: { label: '… Preparing reply', color: [20, 110, 120] },
   speaking: { label: '♪ Speaking', color: [20, 130, 140] },
-  // Voice mode: listening, reading a reply (talk to interrupt, or only the keys when echo cancellation is off), sent.
-  voice: { label: '◉ Voice — listening', color: [0, 120, 90] },
+  // Voice mode: open and waiting for speech (dim), listening to speech it hears (bright), reading a reply (talk to
+  // interrupt, or only the keys when voiceInterrupt is off), sent.
+  voice: { label: '○ Voice — waiting for you to speak', color: [64, 92, 84] },
+  'voice-listening': { label: '◉ Voice — listening', color: [0, 140, 80] },
   'voice-speaking': { label: '♪ Speaking — talk to interrupt', color: [20, 130, 140] },
-  'voice-speaking-keys': { label: '♪ Speaking', color: [20, 130, 140] },
+  'voice-speaking-keys': { label: '♪ Speaking — muted', color: [20, 130, 140] },
   'voice-focus-moved': { label: '⚠ Focus moved — click back into the box to keep talking', color: [214, 120, 0] },
   'voice-muted': { label: '⊘ Voice — muted (tap Ctrl+Shift to unmute)', color: [90, 90, 100] },
   'voice-speaking-muted': { label: '♪ Speaking — mic muted', color: [20, 130, 140] },
@@ -124,7 +126,9 @@ const STATES = {
   'camera-talkback': { label: '◆ Talk-back (camera)', color: [120, 60, 200] },
   'camera-no-face': { label: '◌ Camera — no face', color: [96, 96, 104] },
   'camera-away': { label: '◌ Camera — looking away', color: [96, 96, 104] },
-  'camera-blocked': { label: '⚠ Camera blocked — check shutter', color: [214, 120, 0] }
+  'camera-blocked': { label: '⚠ Camera blocked — check shutter', color: [214, 120, 0] },
+  // A reply is read aloud during a camera-mode session: the microphone is muted until it ends.
+  'camera-speaking': { label: '♪ Speaking — muted', color: [20, 130, 140] }
 };
 function describe(state) {
   if (!state || state.name === 'idle' || !STATES[state.name]) return null;

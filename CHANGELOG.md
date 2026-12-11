@@ -6,10 +6,51 @@ What changed in each version of Confab, newest first. The layout follows [Keep a
 
 ### Added
 
-- **Camera mode** (opt-in, off by default; tray toggle **Camera mode** and `cameraMode` setting). Keeps a dictation (`Ctrl+Shift+8`) or talk-back (`Ctrl+Shift+7`) session open without a 10-minute recording limit, starts the webcam only for the duration of the session, and pastes each accepted piece right away without Enter (ending after 10 minutes with no accepted speech, or on the second hotkey press).
+- **Camera mode** (opt-in, off by default; tray toggle **Camera mode** and `cameraMode` setting). Keeps a dictation (`Ctrl+Shift+8`) or talk-back (`Ctrl+Shift+7`) session open without a 10-minute recording limit, starts the webcam only for the duration of the session, and pastes each accepted piece right away without Enter (ending after 10 minutes with no accepted speech, or on the second hotkey press). A talk-back reply is read aloud while the session stays open; with **Speaker mode (prevent echo)** ticked the microphone is muted while it plays, and with it unticked (earphones) dictation goes on over the reply. **Ctrl+Shift+0** never ends a camera session: it stops a reply, discards what is not pasted yet, or resumes a stopped reply.
 - **Face presence, head-direction and lip-motion gating** using Google MediaPipe Face Landmarker (`blaze_face_short_range.onnx` + `face_landmarks.onnx`, Apache 2.0) run offline through the bundled ONNX Runtime and Windows Media Foundation. Rejects speech when no face is on camera, when turned away beyond ±25° relative to your own facing pose, or when lips are still while another voice or video plays; flushes finished facing pieces early when you look away and trims trailing away-speech past the glance grace.
 - **Built-in Camera preview** (tray toggle **Camera preview** and `cameraPreview` setting): non-activating bottom-right overlay during active camera-mode sessions showing mirrored video, face contours, green lip highlight while moving, head-direction arrow, muted indicator, and numbers-only drop/trim diagnostics.
 - **Setup & Diagnose support for camera models:** `assets/live-models.json` pins the MediaPipe face models with commit hashes, sizes, SHA-256 checksums, and Apache-2.0 notices so `setup.cmd` downloads and verifies them automatically; Diagnose verifies the face models load and reports recent camera-mode drops, trims, and skipped lip checks (numbers only).
+
+### Changed
+
+- Dictation and talk-back no longer warn **Focus moved** when the app moves the cursor by itself while they record, as agent apps do when a new session gets its first message. They now follow that move to the new message box, as voice mode already did. A move you make yourself, with a click or a key, still shows the warning, as does a move to another app or to another kind of box.
+
+## [1.0.1] - 2026-12-11
+
+### Added
+
+- **Speaker mode (prevent echo)** in the tray's **Read-aloud** menu (`"speakerMode": true` in `settings.json`). Keeps voice barge-in off while replies play on speakers (badge shows **♪ Speaking — muted**, with mic mute/unmute locked during read-aloud) so replies finish cleanly with zero echo loops, false cutoffs, or garbled words; earphones stay full-duplex when off.
+
+### Changed
+
+- Pressing **Cancel (`Ctrl+Shift+0`)** in voice mode while a reply is being prepared or read aloud now stops only the read-aloud and keeps voice mode open; pressing Cancel when not speaking still ends voice mode.
+
+### Fixed
+
+- Voice mode on laptop speakers no longer dictates its own read-aloud into the next turn. Capture transcription is now gated while a reply is playing (plus a short acoustic tail after playback drains), while barge-in stays active and replays a short pre-roll when you speak up to interrupt. Echo delay calibration now handles delays up to 1 s with actual WASAPI render-start timestamps, and echo word-filtering compares against post-normalization spoken text without bypassing echo drops on false loudness spikes.
+- Voice mode speech pickup no longer requires shouting after long prompts or right after a reply finishes: pitched user speech no longer inflates the room background noise floor, phantom post-playback echo state clears once the playback gate opens, barge-in stops discard open calibration so interrupting speech never inflates echo gain, and turn loudness thresholds are eased.
+- Voice mode on speakers no longer gets stuck in false self-interrupt / resume echo loops or mixes active reply audio into your words: when `SelfEcho` detects unreliable/leaking speaker echo (low correlation with real mic lift), voice barge-in is automatically disabled during playback so replies finish cleanly; on clean linear speakers, barge-in cuts WASAPI hardware playback immediately, plays a soft tick, discards 250 ms of overlapping audio without auto-resuming, and opens cleanly in silence. Earphones and headphones stay full-duplex with pre-roll preserved.
+- Quiet room noise and non-speech sounds (like yawns) no longer trigger zero-duration hotword hallucinations (such as `"Claude Claude Claude …"` or a standalone guessed `"Claude."`) in Parakeet TDT: zero-duration low-confidence hotword emissions from `modified_beam_search` are stripped at the decoder while preserving real single-word and repeated speech.
+- Voice mode no longer warns **Focus moved** right after your first message in a new session. Agent apps such as Claude Code and Antigravity move the cursor to a new message box when a session starts; voice mode now follows a move the app makes by itself. A move you make yourself, with a click or a key, still shows the warning, as does a move to another app or to another kind of box.
+- Read-aloud no longer spells out common plural words (such as `gets`, `wants`, `fonts`, `apps`) letter-by-letter as acronyms.
+
+## [1.0.0] - 2026-12-09
+
+The first release with voice mode: talk with your agent hands-free, like a voice assistant. Click into the agent's message box and press **Ctrl+Shift+6**; see [Voice mode](README.md#voice-mode) in the README.
+
+### Added
+
+- Voice mode has two badges where it had one: **○ Voice — waiting for you to speak** while the microphone is open and nobody is speaking, and **◉ Voice — listening** while Confab hears you.
+
+### Changed
+
+- Voice mode needs you to speak up to stop a reply, and stops it only when it is sure it hears speech. Quiet sounds and the echo of a reply from the laptop's speakers stop it much less often, and one or two words from a sound too quiet to be a voice are not sent. Words are still captured as before, so a soft first word is kept. Dictation and talk-back hear as before.
+- Voice mode keeps every word you say. When it isn't sure whether a word was you or the reply's echo, it sends it. On a laptop's speakers, a word of the reply can therefore end up next to yours; earphones avoid that. A message made mostly of the reply's own words, heard as it read them, is still taken for its echo.
+
+### Fixed
+
+- Voice mode reads the newest reply. When the agent answered your first message and then one you sent while it worked, Confab read both answers in full. It now finishes the sentence it is reading and goes on with the newer answer. Talk-back still reads each answer.
+- Voice mode no longer sends you its own reply. A "hmm" while a reply was read aloud stopped the reply, and then the part of it the microphone had heard was sent as your message. The same could happen without a "hmm", during the first reply after voice mode started or when two replies followed each other.
 
 ## [0.10.2] - 2026-12-05
 

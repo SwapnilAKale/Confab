@@ -5,7 +5,12 @@
 // with no accepted speech. Never runs when cameraMode is off.
 const crypto = require('node:crypto');
 const { delay, wordIntervals } = require('./controller-helpers.cjs');
-const { CAMERA_AUDIO_DELAY_MS, LOOK_AWAY_FLUSH_DELAY_MS, GLANCE_GRACE_SEC } = require('./controller-constants.cjs');
+const {
+  CAMERA_AUDIO_DELAY_MS,
+  LOOK_AWAY_FLUSH_DELAY_MS,
+  GLANCE_GRACE_SEC,
+  PLAYBACK_GATE_TAIL_MS
+} = require('./controller-constants.cjs');
 
 // Short quiet-detection window after the last Silero activity event before treating speech as silent.
 const ACTIVITY_QUIET_MS = 200;
@@ -62,9 +67,73 @@ class CameraMode {
     capture.audioFifo = [];
     capture.audioFifoSamples = 0;
   }
+  // A reply read aloud while a camera-mode session is open (the session stays open after every paste, so replies are
+  // not held until it ends: see reply in controller-speech.cjs). What the microphone does meanwhile follows Speaker mode
+  // (speakerMode, the tray's "Speaker mode (prevent echo)"), as in voice mode:
+  // - On (speakers): the microphone is not echo-cancelled here, so its samples are zeroed from the moment the reply
+  //   starts playing until PLAYBACK_GATE_TAIL_MS after it ends. The reply is never recognised or pasted, and nothing
+  //   said over it is either; Cancel (Ctrl+Shift+0) stops the reply and opens the microphone (cancelCameraOnly).
+  // - Off (earphones): the microphone stays open and dictation goes on over the reply.
+  // Spans are in mic-side sample counts, like muteFromSample; unlike it, ending a span never un-mutes samples already
+  // in the delay line.
+  cameraReplyMuted(capture) {
+    return capture?.replyMutes?.at(-1)?.to === Infinity;
+  }
+  cameraReplyMute(capture) {
+    if (this.speakerMode !== true) return;
+    if (!capture?.camera || this.capture !== capture || this.closed) return;
+    clearTimeout(capture.replyUnmuteTimer);
+    capture.replyUnmuteTimer = null;
+    if (this.cameraReplyMuted(capture)) return;
+    capture.replyMutes.push({ from: capture.samples, to: Infinity });
+    this.refreshBadge();
+  }
+  scheduleCameraReplyUnmute(capture, tailMs = PLAYBACK_GATE_TAIL_MS) {
+    if (!capture?.camera || !this.cameraReplyMuted(capture)) return;
+    clearTimeout(capture.replyUnmuteTimer);
+    capture.replyUnmuteTimer = setTimeout(() => {
+      capture.replyUnmuteTimer = null;
+      // Another reply started playing in the meantime: stay muted until that one ends.
+      if (this.lastSpeech?.state === 'playing' || !this.cameraReplyMuted(capture)) return;
+      capture.replyMutes.at(-1).to = capture.samples;
+      if (this.capture === capture && !this.closed) this.refreshBadge();
+    }, tailMs);
+    capture.replyUnmuteTimer.unref?.();
+  }
+  // Cancel / Resume (Ctrl+Shift+0) never ends a camera-mode session: only Ctrl+Shift+8 or 7, or 10 minutes without
+  // accepted speech, do. One thing per press, in this order: a reply being prepared or read is stopped (it can be
+  // resumed); else what was dictated but is not pasted yet is discarded; else a stopped reply is resumed. Text already
+  // pasted and a waiting talk-back are left alone. Returns whether a camera session took the press.
+  cancelCameraOnly() {
+    const c = this.capture;
+    if (!c?.camera || c.ending) return false;
+    const wasSpeaking = !!(this.lastSpeech && ['queued', 'synthesizing', 'playing'].includes(this.lastSpeech.state));
+    this.flash = null;
+    if (wasSpeaking) {
+      this.cancelSpeech();
+      void this.cue('tick');
+    } else if (this.discardCameraPending(c)) void this.cue('disarmCue');
+    else {
+      void this.cue('tick');
+      if (this.stoppedReply?.length && !this.paused) this.resumeStopped();
+    }
+    this.refreshBadge();
+    return true;
+  }
+  // Throws away what was dictated in this session but is not pasted yet: pieces waiting to be judged or pasted
+  // (discardGeneration), and the turn still being spoken or settling, which is ended at its next pause and dropped whole
+  // (discardBeforeSample: it started before this mic-side sample). Returns whether there was anything.
+  discardCameraPending(capture) {
+    if (!capture.speechPending && !capture.parts.length && !capture.unpastedPieces) return false;
+    capture.discardGeneration++;
+    capture.discardBeforeSample = capture.samples;
+    capture.parts = [];
+    this.engine.flushTurn?.(capture.id);
+    return true;
+  }
   // Releases chunks from the 250 ms PCM delay line in exact 1-in-1-out order, zeroing only samples at/after
-  // muteFromSample (mic-side sample count). Unmuting resets muteFromSample to Infinity so any first word still in the
-  // FIFO passes through unclipped.
+  // muteFromSample (mic-side sample count) and samples inside a reply span (replyMutes). Unmuting resets muteFromSample
+  // to Infinity so any first word still in the FIFO passes through unclipped.
   drainCameraFifo(capture, drainAll = false) {
     if (!capture?.audioFifo?.length) return;
     const delaySamples = capture.audioDelaySamples || 0;
@@ -84,7 +153,19 @@ class CameraMode {
         out = Buffer.alloc(item.pcm.length);
         item.pcm.copy(out, 0, 0, keepBytes);
       }
+      for (const span of capture.replyMutes || []) {
+        const from = Math.max(span.from, item.startSample),
+          to = Math.min(span.to, item.endSample);
+        if (from >= to) continue;
+        if (out === item.pcm) out = Buffer.from(item.pcm);
+        out.fill(0, (from - item.startSample) * 2, (to - item.startSample) * 2);
+      }
       this.engine.audio(capture.id, out);
+    }
+    // Spans that ended before everything still in the delay line are done.
+    if (capture.replyMutes?.length) {
+      const oldest = capture.audioFifo.length ? capture.audioFifo[0].startSample : capture.samples;
+      capture.replyMutes = capture.replyMutes.filter(span => span.to > oldest);
     }
   }
   // Re-evaluates real-time PCM muting and early look-away turn-flush from the latest camera & VAD state.
@@ -179,6 +260,11 @@ class CameraMode {
       audioFifo: [],
       audioFifoSamples: 0,
       muteFromSample: Infinity,
+      replyMutes: [],
+      replyUnmuteTimer: null,
+      discardGeneration: 0,
+      discardBeforeSample: 0,
+      unpastedPieces: 0,
       speechPending: false,
       speechActive: false,
       awayFlushedTurn: false,
@@ -221,7 +307,7 @@ class CameraMode {
             this.updateCameraAwayGate(capture);
           },
           getDiagnostics: () => ({
-            muted: Number.isFinite(capture.muteFromSample),
+            muted: Number.isFinite(capture.muteFromSample) || this.cameraReplyMuted(capture),
             lastDrop: this.lastCameraDrop || null,
             lastTrim: this.lastCameraTrim || null
           }),
@@ -443,6 +529,8 @@ class CameraMode {
       if (!parts.length) return;
       const firstTiming = parts[0].timing,
         nativeStart = firstTiming?.parts?.[0]?.nativeStart ?? firstTiming?.nativeStart;
+      // Discarded with Cancel while it was being spoken or settling (discardCameraPending).
+      if (Number.isFinite(firstTiming?.start) && firstTiming.start * 16000 < capture.discardBeforeSample) return;
       const allParts = parts.flatMap(p => (Array.isArray(p.timing?.parts) ? p.timing.parts : []));
       const allWords = parts.every(p => Array.isArray(p.words) && p.words.length) ? parts.flatMap(p => p.words) : null;
       const text = parts.map(p => p.text).join(' '),
@@ -455,9 +543,13 @@ class CameraMode {
           ...(allWords ? { words: allWords } : {}),
           ...(Number.isFinite(forcedCutAt) ? { forcedCutAt } : {})
         };
+      // A piece counts as not pasted yet (unpastedPieces) until its paste begins or it is dropped.
+      const piece = { generation: capture.discardGeneration, unpasted: true };
+      capture.unpastedPieces++;
       capture.turns = capture.turns
-        .then(() => this.cameraPiece(capture, text, timing))
-        .catch(e => this.failure('Camera dictation paste failed: ' + (e.message || 'unknown error')));
+        .then(() => this.cameraPiece(capture, text, timing, piece))
+        .catch(e => this.failure('Camera dictation paste failed: ' + (e.message || 'unknown error')))
+        .then(() => this.cameraPieceLeft(capture, piece));
       return;
     }
     if (event.type === 'capture-done') {
@@ -466,12 +558,19 @@ class CameraMode {
     }
     if (event.type === 'error') this.failCapture(Error(event.message || 'Speech recognition failed.'));
   }
-  async cameraPiece(capture, text, timing) {
+  cameraPieceLeft(capture, piece) {
+    if (!piece?.unpasted) return;
+    piece.unpasted = false;
+    capture.unpastedPieces--;
+  }
+  async cameraPiece(capture, text, timing, piece = null) {
     if (this.closed || this.capture !== capture) return;
     const verdict = capture.cameraSession?.acceptTurn
       ? await capture.cameraSession.acceptTurn(timing, capture)
       : { accept: true };
     if (this.closed || this.capture !== capture) return;
+    // Discarded with Cancel while it waited to be judged or pasted.
+    if (piece && piece.generation !== capture.discardGeneration) return;
     if (!verdict || verdict.accept !== true) {
       this.recordCameraDrop(verdict);
       return;
@@ -510,6 +609,7 @@ class CameraMode {
       if (this.closed || this.capture !== capture) return;
     }
     // Camera mode never sends Enter, in plain or talk-back dictation.
+    this.cameraPieceLeft(capture, piece);
     const result = await this.input.insert(text, false, { separate: capture.pastedCount > 0 });
     this.lastInsertion = result;
     if (this.closed || this.capture !== capture) return;

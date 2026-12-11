@@ -69,6 +69,7 @@ test(
         'Off',
         '',
         'Read full reply',
+        'Speaker mode (prevent echo)',
         'Replay last reply',
         'Resume stopped reply',
         '',
@@ -76,7 +77,7 @@ test(
         'Speed (1×)'
       ]);
       assert.equal(state(readSub, 18, 0) & 3, 0, 'Voice dialog item is enabled');
-      const speedSub = subMenu(readSub, 8);
+      const speedSub = subMenu(readSub, 9);
       assert.deepEqual(labels(speedSub), ['0.5×', '0.75×', '1×', '1.25×', '1.5×', '1.75×', '2×']);
       assert.equal(state(speedSub, 202, 0) & 8, 8, 'default speed 1x is checked');
       assert.equal(state(speedSub, 202, 0) & 0x200, 0x200, 'speeds are radio items');
@@ -103,6 +104,7 @@ test(
       assert.equal(state(menu, 7, 0) & 8, 8, 'status badge is on by default');
       assert.equal(state(menu, 12, 0) & 8, 8, 'automatic update check is on by default');
       assert.equal(state(menu, 11, 0) & 8, 0, 'full reply is off by default');
+      assert.equal(state(menu, 23, 0) & 8, 0, 'speaker mode is off by default');
       assert.equal(state(menu, 5, 0), 0xffffffff, 'no All replies item');
       assert.equal(state(menu, 4, 0) & 8, 0);
       assert.equal(state(menu, 6, 0) & 8, 8, 'Off is checked');
@@ -117,6 +119,7 @@ test(
       models: 'loaded',
       readMode: 'talkback',
       fullReply: true,
+      speakerMode: true,
       tts: { voice: 'cori', sid: 0, speed: 1.5, silenceScale: 0.2 },
       checkUpdates: false,
       updateAvailable: { version: '0.9.0', url: 'https://github.com/SwapnilAKale/Confab/releases/tag/v0.9.0' }
@@ -125,12 +128,13 @@ test(
     try {
       assert.equal(label(full, 2), 'Read-aloud (Talk-back)');
       const readFull = subMenu(full, 2);
-      assert.equal(label(readFull, 7), 'Voice (Cori)…');
-      assert.equal(label(readFull, 8), 'Speed (1.5×)');
-      assert.equal(state(subMenu(readFull, 8), 204, 0) & 8, 8, 'selected speed 1.5x is checked');
+      assert.equal(label(readFull, 8), 'Voice (Cori)…');
+      assert.equal(label(readFull, 9), 'Speed (1.5×)');
+      assert.equal(state(subMenu(readFull, 9), 204, 0) & 8, 8, 'selected speed 1.5x is checked');
       assert.equal(label(full, 9), 'Updates (v0.9.0 available)');
       assert.equal(label(subMenu(full, 9), 0), 'Restart to update (v0.9.0)');
       assert.equal(state(full, 11, 0) & 8, 8, 'full reply is checked when on');
+      assert.equal(state(full, 23, 0) & 8, 8, 'speaker mode is checked when on');
       assert.equal(state(full, 12, 0) & 8, 0, 'automatic update check is unchecked when off');
       assert.equal(state(full, 13, 0) & 3, 0, 'Restart to update is enabled when an update is available');
     } finally {
@@ -168,5 +172,70 @@ test(
     tray.update({ models: 'unloaded', paused: false, readAloud: true });
     await new Promise(r => setTimeout(r, 100));
     await tray.close();
+  }
+);
+test(
+  'every tray menu item has its own id, and each toggle runs the action its label names',
+  { skip: process.platform !== 'win32' },
+  t => {
+    const k = require('koffi'),
+      u = k.load('user32.dll');
+    const count = u.func('int __stdcall GetMenuItemCount(void *menu)'),
+      itemId = u.func('uint32 __stdcall GetMenuItemID(void *menu, int pos)'),
+      subMenu = u.func('void * __stdcall GetSubMenu(void *menu, int pos)'),
+      destroy = u.func('int __stdcall DestroyMenu(void *menu)'),
+      text = u.func(
+        'int __stdcall GetMenuStringW(void *menu, uint32 item, _Out_ uint16 *buffer, int max, uint32 flags)'
+      );
+    const { NativeTray, actionForMenuId } = require('../src/pc/windows-tray-native.cjs');
+    const tray = new NativeTray({ requestMenu() {}, onError() {} });
+    t.after(() => tray.close());
+    // Every optional item switched on, so the menu is as full as it gets.
+    tray.update({
+      models: 'loaded',
+      readMode: 'talkback',
+      fullReply: true,
+      speakerMode: true,
+      cameraMode: true,
+      cameraPreview: true,
+      hasLastReply: true,
+      canResumeReply: true,
+      voice: { on: true, muted: false },
+      version: '1.0.1',
+      hotkeys: { capture: 'Ctrl+Shift+8', disarm: 'Ctrl+Shift+0', talkback: 'Ctrl+Shift+7', voice: 'Ctrl+Shift+6' },
+      updateAvailable: { version: '9.9.9', url: 'https://github.com/SwapnilAKale/Confab/releases/tag/v9.9.9' }
+    });
+    const menu = tray.buildMenu();
+    try {
+      const items = [];
+      const walk = m => {
+        for (let i = 0; i < count(m); i++) {
+          const sub = subMenu(m, i);
+          if (sub) {
+            walk(sub);
+            continue;
+          }
+          const b = new Uint16Array(128),
+            n = text(m, i, b, 128, 0x400);
+          // Separators and information lines share id 0 and do nothing when clicked.
+          if (itemId(m, i)) items.push({ id: itemId(m, i), label: String.fromCharCode(...b.slice(0, n)) });
+        }
+      };
+      walk(menu);
+      const seen = new Map();
+      for (const { id, label } of items) {
+        assert.equal(seen.has(id), false, `"${label}" and "${seen.get(id)}" share menu id ${id}`);
+        seen.set(id, label);
+        assert.notEqual(actionForMenuId(id), null, `"${label}" (id ${id}) has an action`);
+      }
+      const action = label => actionForMenuId(items.find(item => item.label === label)?.id);
+      assert.equal(action('Speaker mode (prevent echo)'), 'speakerMode');
+      assert.equal(action('Camera mode'), 'cameraMode');
+      assert.equal(action('Camera preview'), 'cameraPreview');
+      assert.equal(action('Read full reply'), 'fullReply');
+      assert.equal(action('Status badge near pointer'), 'badge');
+    } finally {
+      destroy(menu);
+    }
   }
 );

@@ -69,6 +69,14 @@ class VadClient {
     if (!this.camera) return;
     this.post({ type: 'turn-flush' });
   }
+  setGate(active, { bargeIn = false, prerollSeconds } = {}) {
+    this.post({
+      type: 'gate',
+      active: active === true,
+      bargeIn: bargeIn === true,
+      ...(Number.isFinite(prerollSeconds) ? { prerollSeconds } : {})
+    });
+  }
   flush() {
     this.post({ type: 'flush' });
   }

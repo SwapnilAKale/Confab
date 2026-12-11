@@ -1,13 +1,12 @@
 <img width="800" height="450" alt="confab-demo" src="https://github.com/user-attachments/assets/a0814d77-a7bd-4976-89ed-00ff8ebbd08d" />
 
-
 # Confab
 
 Local, offline dictation for Windows, with spoken replies from your coding agent when you ask for them.
 
 - **Dictate anywhere.** Press a hotkey, speak, press again: the text is pasted into the box you were typing in. It is never sent with Enter, so you review it first. Terminals are the exception: there the text is copied to the clipboard instead (see [Terminals](#terminals)).
 - **Talk-back.** Dictate with the talk-back hotkey and the agent's reply to that message is read aloud. Everything else stays silent.
-- **Voice mode.** Talk to your agent hands-free: each thing you say is sent when you pause, the reply is read aloud, and you can interrupt it just by speaking.
+- **Voice mode** (new in 1.0). Talk to your agent hands-free: each thing you say is sent when you pause, the reply is read aloud, and you can interrupt it just by speaking. See [Voice mode](#voice-mode).
 - **Camera mode (optional).** Keep dictation open while you work: Confab pastes what you say only when you are facing the screen and speaking, ignoring other voices and videos. The camera runs only while a session is active, never in the background.
 - **Private.** Speech recognition, speech synthesis and camera tracking run locally on your PC. No audio, video frames or text leave it. By default Confab checks GitHub once a day for a newer release (fetching only a static version file, with no user or machine data sent); untick **Check for updates** in the tray menu to stay completely offline after setup.
 
@@ -25,7 +24,7 @@ Nothing else: setup brings its own copy of Node.js. You don't need administrator
 
 ## Install
 
-1. Download `Confab-v….zip` from the [latest release](https://github.com/SwapnilAKale/Confab/releases/latest), unzip it, and open the folder. *(If you prefer git, `git clone https://github.com/SwapnilAKale/Confab.git` works too.)*
+1. Download `Confab-v….zip` from the [latest release](https://github.com/SwapnilAKale/Confab/releases/latest), unzip it, and open the folder. _(If you prefer git, `git clone https://github.com/SwapnilAKale/Confab.git` works too.)_
 2. Click the address bar of the folder window, type `powershell` and press Enter. A PowerShell window opens in the folder.
 3. Run:
    ```powershell
@@ -55,11 +54,11 @@ A Confab icon appears in the taskbar tray. Windows may put it under the **^** ar
 
 Click into any text box, in any app, then:
 
-| Hotkey | What it does |
-|---|---|
-| **Ctrl+Shift+8** | **Dictate.** Press, wait for the beep and the red badge, speak, press again. The text is pasted into the box. |
-| **Ctrl+Shift+7** | **Dictate with talk-back.** The same, with a purple badge. When you send that message to a connected agent, its reply is read aloud once. |
-| **Ctrl+Shift+6** | **Voice mode** (on/off). Talk to the agent hands-free in the box you clicked into. See [Voice mode](#voice-mode). |
+| Hotkey           | What it does                                                                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Ctrl+Shift+8** | **Dictate.** Press, wait for the beep and the red badge, speak, press again. The text is pasted into the box.                                                                                                 |
+| **Ctrl+Shift+7** | **Dictate with talk-back.** The same, with a purple badge. When you send that message to a connected agent, its reply is read aloud once.                                                                     |
+| **Ctrl+Shift+6** | **Voice mode** (on/off). Talk to the agent hands-free in the box you clicked into. See [Voice mode](#voice-mode).                                                                                             |
 | **Ctrl+Shift+0** | **Cancel / Resume.** Stops a reply that is being read, discards a recording in progress and cancels a waiting talk-back. Pressed when there is nothing to cancel, it reads the rest of the reply you stopped. |
 
 - A small badge near the pointer shows what is happening: Starting…, Dictating, Talk-back, Transcribing, Pasted.
@@ -68,7 +67,7 @@ Click into any text box, in any app, then:
 - A dictation can last up to 10 minutes. At 10 minutes it stops by itself with three falling tones, and what you said is pasted as usual. Press the hotkey again to continue.
 - Only the opening of a reply is read: its first paragraph, up to 3 sentences. Tick **Read full reply** in the tray to hear the whole reply. Code, file paths, links and JSON are never read out.
 
-**Tray menu** (click the icon): **Read-aloud** (**Talk-back only**, **Off**, **Read full reply**, **Replay last reply**, **Resume stopped reply**, **Voice…**, **Speed**), **Shortcuts** (live hotkeys, **Pause hotkeys**, **Mute voice mode**), **Status badge near pointer**, **Camera mode**, **Camera preview**, **Custom words…**, **Connect agents…**, **Diagnose…**, **Updates** (**Restart to update**, **Check for updates…**, **Check for updates automatically**), **Restart Confab**, **Uninstall Confab…** and **Quit Confab**. After quitting, start it again from **Start → Confab**.
+**Tray menu** (click the icon): **Read-aloud** (**Talk-back only**, **Off**, **Read full reply**, **Speaker mode (prevent echo)**, **Replay last reply**, **Resume stopped reply**, **Voice…**, **Speed**), **Shortcuts** (live hotkeys, **Pause hotkeys**, **Mute voice mode**), **Status badge near pointer**, **Camera mode**, **Camera preview**, **Custom words…**, **Connect agents…**, **Diagnose…**, **Updates** (**Restart to update**, **Check for updates…**, **Check for updates automatically**), **Restart Confab**, **Uninstall Confab…** and **Quit Confab**. After quitting, start it again from **Start → Confab**.
 
 ### Camera mode
 
@@ -78,6 +77,8 @@ Camera mode is off by default. Tick **Camera mode** in the tray menu to use it w
 2. Speak while facing the screen. Each time you pause — or look away after finishing a sentence — what you said is pasted into the box right away without pressing Enter, and the session stays open.
 3. Other people talking, videos playing while you are silent, or speech while you are turned away are ignored. If you turn away and keep talking to someone else, only the part you said while facing the screen is pasted.
 4. Press the hotkey again to paste anything left and turn off both the camera and the microphone. There is no 10-minute recording limit; the session ends by itself after 10 minutes without accepted speech.
+5. With talk-back (**Ctrl+Shift+7**), the reply is read aloud while the session stays open. On laptop speakers, tick **Read-aloud → Speaker mode (prevent echo)**: Confab then stops listening while a reply plays (the badge shows **♪ Speaking — muted**), so the reply is never pasted. With earphones, leave it unticked and you can keep dictating over the reply.
+6. **Ctrl+Shift+0** never ends a camera session. It stops a reply that is being read, or throws away what you said that is not pasted yet, or resumes a stopped reply.
 
 The camera never runs in the background, and frames stay strictly in memory — they are never saved to disk or sent anywhere. If the camera is busy, missing or blocked by Windows privacy settings, camera mode stops with a notification rather than falling back to the microphone alone; untick **Camera mode** in the tray to dictate with the microphone only. Voice mode (**Ctrl+Shift+6**) is unaffected.
 
@@ -85,8 +86,8 @@ The camera never runs in the background, and frames stay strictly in memory — 
 
 Voice mode lets you talk with an agent hands-free, like a voice assistant:
 
-1. Click into the agent's message box (the Claude, Codex or Antigravity app, or Cursor's or VS Code's agent panel) and press **Ctrl+Shift+6**. The badge shows **◉ Voice — listening**.
-2. Speak. When you pause, what you said is sent (**➤ Sent**).
+1. Click into the agent's message box (the Claude, Codex or Antigravity app, or Cursor's or VS Code's agent panel) and press **Ctrl+Shift+6**. The badge shows **○ Voice — waiting for you to speak**.
+2. Speak up, as you would to a person across the desk. While Confab hears you the badge shows **◉ Voice — listening**. When you pause, what you said is sent (**➤ Sent**).
 3. The agent's reply is read aloud, and voice mode keeps listening.
 4. To interrupt a reply, just start talking. What you say becomes the next message. If nothing was said (a "hmm" or a sound), the reply carries on from the sentence where it stopped.
 5. To mute the microphone without leaving voice mode, tap **Ctrl+Shift** (press both, then let go), or click **Mute voice mode** in the tray menu. Replies are still read; tap again to unmute.
@@ -95,9 +96,10 @@ Voice mode lets you talk with an agent hands-free, like a voice assistant:
 Things to know:
 
 - **Use the agent's app or chat panel.** In the terminal panels of VS Code and Cursor your words are pasted, and you press Enter yourself. Terminal windows get the clipboard, as with dictation.
-- **Stay in the box you started in.** If you click elsewhere, the badge warns you, and what you say goes to the clipboard instead of being sent.
-- **Headphones work best.** On a laptop's own speakers voice mode works too. If replies stop by themselves, or other sounds keep interrupting them, use **Ctrl+Shift+7** (talk-back) instead: you press a key to talk, and the reply is read aloud without listening while it speaks.
-- **One reply at a time.** If you send another message while the agent is still working, only the newest reply is read. With Antigravity and Cursor, wait for the agent to finish before speaking again.
+- **Stay in the box you started in.** If you click elsewhere, the badge warns you, and what you say goes to the clipboard instead of being sent. When the app moves the cursor itself, as many agent apps do when a new session starts, voice mode follows it to the new message box. Dictation and talk-back do the same while they record.
+- **Speak up to interrupt.** A reply stops when you talk over it at normal speaking loudness; small noises don't stop it. Words said more quietly are still sent.
+- **Headphones or earphones work best; use Speaker mode on laptop speakers.** Earphones give full-duplex voice mode where you can interrupt mid-reply just by speaking. On laptop speakers, tick **Read-aloud → Speaker mode (prevent echo)** in the tray menu: Confab keeps the microphone gated while each reply plays (badge shows **♪ Speaking — muted**, with mic mute/unmute locked during read-aloud) so replies play cleanly with zero echo, false cutoffs, or garbled words. Press **Ctrl+Shift+0** to stop read-aloud (it never drops voice mode — use **Ctrl+Shift+6** to end voice mode). Even with Speaker mode off, Confab automatically disables voice barge-in if it detects unpredictable speaker echo from the audio driver.
+- **One reply at a time.** If you send another message while the agent is still working, only the newest reply is read. If the agent answers your first message before it gets to the second, Confab starts reading that answer, finishes the sentence it is on when the next answer arrives, and reads the next one instead. With Antigravity and Cursor, wait for the agent to finish before speaking again.
 
 ### Terminals
 
@@ -148,32 +150,33 @@ Settings live in `%LOCALAPPDATA%\Confab\resident\settings.json`. The tray writes
 
 If Confab cannot read the file (a typing mistake, or a file cut short), it says so in a notification at start-up and uses the default settings until the file is fixed. If you change a setting in the tray before fixing it, Confab starts a new file and keeps the old one next to it as `settings.damaged.json`.
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `readMode` | `"talkback"` | `"talkback"` or `"off"`. |
-| `hotkeys` | see above | `{"capture": "Ctrl+Shift+8", "talkback": "Ctrl+Shift+7", "voice": "Ctrl+Shift+6", "disarm": "Ctrl+Shift+0"}`. Ctrl+Shift plus a letter, number, F1–F24 or Space. `"voice": "off"` turns voice mode off. `"disarm"` is the Cancel / Resume key; `"disarm": "off"` turns it off. |
-| `spokenSentences`, `spokenChars` | `3`, `400` | How much of a reply is read. `0` and `0` reads the whole reply. |
-| `dateOrder` | `"dmy"` | How ambiguous dates such as 07/10/2026 are read: day first (`"dmy"`) or month first (`"mdy"`). |
-| `modelsIdleMs` | `900000` | Unload the models after this many idle milliseconds. |
-| `voiceInterrupt` | `true` | `false`: in voice mode, talking no longer stops a reply. |
-| `muteTap` | `true` | `false`: tapping Ctrl+Shift no longer mutes voice mode (the tray item still does). |
-| `talkbackCapMs` | `7200000` | A talk-back still unused after this long is cleared (10 minutes to 24 hours). |
-| `fullReply` | `false` | Read the whole reply instead of its opening (the tray's **Read full reply**). Overrides `spokenSentences` and `spokenChars` while on. |
-| `badge` | `true` | Show the status badge near the pointer. |
-| `cameraMode` | `false` | Use the webcam during dictation (`Ctrl+Shift+8`) and talk-back (`Ctrl+Shift+7`) so speech is pasted only when you are facing the screen and speaking (the tray's **Camera mode**). |
-| `cameraPreview` | `true` | Show the small bottom-right live preview overlay while a camera-mode session is active (the tray's **Camera preview**). |
-| `checkUpdates` | `true` | Check GitHub once a day for a newer release (fetches only `latest.json`; sends no personal data). An update is installed only if its download matches the SHA-256 published with the release. Set to `false` or untick **Check for updates automatically** in the tray menu to stay offline after setup. |
-| `vad` | see below | How speech is found in the recording: `{"threshold": 0.3, "preSpeechSeconds": 0.75, "minSilenceSeconds": 0.5}`. |
-| `tts` | `ljspeech`, `1.0` | Speech synthesis voice and pacing: `{"voice": "ljspeech", "speed": 1.0, "silenceScale": 0.2}`. `voice` takes `"ljspeech"` (default US English, Public Domain) or `"cori"` (UK English, Public Domain), also selectable from **Read-aloud → Voice…** in the tray; `speed` is `0.5`–`2.0`; `silenceScale` is `0.05`–`1.0`. |
-| `vocabulary` | built-in coding/AI terms on | Boosts recognition of AI, coding and agentic terms (such as Claude Code, agentic workflow, Confab, MCP, TypeScript, Supabase) in Parakeet and fixes unambiguous mishearings. Edit from the tray menu (**Custom words…**) or in `settings.json`: `{"terms": ["MyProject"], "replacements": {"my project": "MyProject"}}`. Set `"builtins": false` to use only your own list, `"boost"` (`0`–`8`, default `5`) to tune strength, or `"enabled": false` to turn it off. |
+| Setting                          | Default                     | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| -------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `readMode`                       | `"talkback"`                | `"talkback"` or `"off"`.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `hotkeys`                        | see above                   | `{"capture": "Ctrl+Shift+8", "talkback": "Ctrl+Shift+7", "voice": "Ctrl+Shift+6", "disarm": "Ctrl+Shift+0"}`. Ctrl+Shift plus a letter, number, F1–F24 or Space. `"voice": "off"` turns voice mode off. `"disarm"` is the Cancel / Resume key; `"disarm": "off"` turns it off.                                                                                                                                                                                       |
+| `spokenSentences`, `spokenChars` | `3`, `400`                  | How much of a reply is read. `0` and `0` reads the whole reply.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `dateOrder`                      | `"dmy"`                     | How ambiguous dates such as 07/10/2026 are read: day first (`"dmy"`) or month first (`"mdy"`).                                                                                                                                                                                                                                                                                                                                                                       |
+| `modelsIdleMs`                   | `900000`                    | Unload the models after this many idle milliseconds.                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `voiceInterrupt`                 | `true`                      | `false`: in voice mode, talking no longer stops a reply.                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `speakerMode`                    | `false`                     | `true`: **Read-aloud → Speaker mode (prevent echo)** in the tray. Keeps voice barge-in off while replies play so laptop speakers never trigger false cutoffs or echo loops.                                                                                                                                                                                                                                                                                          |
+| `muteTap`                        | `true`                      | `false`: tapping Ctrl+Shift no longer mutes voice mode (the tray item still does).                                                                                                                                                                                                                                                                                                                                                                                   |
+| `talkbackCapMs`                  | `7200000`                   | A talk-back still unused after this long is cleared (10 minutes to 24 hours).                                                                                                                                                                                                                                                                                                                                                                                        |
+| `fullReply`                      | `false`                     | Read the whole reply instead of its opening (the tray's **Read full reply**). Overrides `spokenSentences` and `spokenChars` while on.                                                                                                                                                                                                                                                                                                                                |
+| `badge`                          | `true`                      | Show the status badge near the pointer.                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `cameraMode`                     | `false`                     | Use the webcam during dictation (`Ctrl+Shift+8`) and talk-back (`Ctrl+Shift+7`) so speech is pasted only when you are facing the screen and speaking (the tray's **Camera mode**).                                                                                                                                                                                                                                                                                   |
+| `cameraPreview`                  | `true`                      | Show the small bottom-right live preview overlay while a camera-mode session is active (the tray's **Camera preview**).                                                                                                                                                                                                                                                                                                                                              |
+| `checkUpdates`                   | `true`                      | Check GitHub once a day for a newer release (fetches only `latest.json`; sends no personal data). An update is installed only if its download matches the SHA-256 published with the release. Set to `false` or untick **Check for updates automatically** in the tray menu to stay offline after setup.                                                                                                                                                             |
+| `vad`                            | see below                   | How speech is found in the recording: `{"threshold": 0.3, "preSpeechSeconds": 0.75, "minSilenceSeconds": 0.5}`.                                                                                                                                                                                                                                                                                                                                                      |
+| `tts`                            | `ljspeech`, `1.0`           | Speech synthesis voice and pacing: `{"voice": "ljspeech", "speed": 1.0, "silenceScale": 0.2}`. `voice` takes `"ljspeech"` (default US English, Public Domain) or `"cori"` (UK English, Public Domain), also selectable from **Read-aloud → Voice…** in the tray; `speed` is `0.5`–`2.0`; `silenceScale` is `0.05`–`1.0`.                                                                                                                                             |
+| `vocabulary`                     | built-in coding/AI terms on | Boosts recognition of AI, coding and agentic terms (such as Claude Code, agentic workflow, Confab, MCP, TypeScript, Supabase) in Parakeet and fixes unambiguous mishearings. Edit from the tray menu (**Custom words…**) or in `settings.json`: `{"terms": ["MyProject"], "replacements": {"my project": "MyProject"}}`. Set `"builtins": false` to use only your own list, `"boost"` (`0`–`8`, default `5`) to tune strength, or `"enabled": false` to turn it off. |
 
 The `vad` values tune the speech detector (Silero VAD). Leave them alone unless dictation misbehaves, and change one at a time:
 
-| Value | Default | Range | Raise it if… | Lower it if… |
-|---|---|---|---|---|
-| `threshold` | `0.3` | 0.05–0.95 | background noise (fans, typing) gets transcribed as words | soft or quiet speech is missed |
-| `preSpeechSeconds` | `0.75` | 0–2 | the first word of a dictation is cut off | (rarely needed) a noise just before you speak is transcribed |
-| `minSilenceSeconds` | `0.5` | 0.1–2 | words around short pauses are dropped or garbled | (rarely needed) |
+| Value               | Default | Range     | Raise it if…                                              | Lower it if…                                                 |
+| ------------------- | ------- | --------- | --------------------------------------------------------- | ------------------------------------------------------------ |
+| `threshold`         | `0.3`   | 0.05–0.95 | background noise (fans, typing) gets transcribed as words | soft or quiet speech is missed                               |
+| `preSpeechSeconds`  | `0.75`  | 0–2       | the first word of a dictation is cut off                  | (rarely needed) a noise just before you speak is transcribed |
+| `minSilenceSeconds` | `0.5`   | 0.1–2     | words around short pauses are dropped or garbled          | (rarely needed)                                              |
 
 A pause only ends your dictation's current sentence group after about 2 seconds, whatever `minSilenceSeconds` is, and pressing the hotkey again always ends the recording. Quit Confab before editing `settings.json`, then start it again.
 

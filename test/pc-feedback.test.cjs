@@ -367,7 +367,7 @@ test('same-box identity: window, element and containing document must all match'
   t.after(() => input.close());
   await input.ready;
   await input.arm();
-  assert.deepEqual(input.target, { window: 'w', runtimeId: 'r1', document: docA });
+  assert.deepEqual(input.target, { window: 'w', runtimeId: 'r1', className: null, document: docA });
   assert.equal(input.sameBox(input.target, snap), true);
   assert.equal(
     input.sameBox(input.target, { ...snap, documentName: 'Session B - Claude' }),
@@ -385,7 +385,11 @@ test('same-box identity: window, element and containing document must all match'
   t.after(() => armOnly.close());
   await armOnly.ready;
   await armOnly.arm();
-  assert.deepEqual(armOnly.target, { window: 'w', runtimeId: 'r1' }, 'arm-only input keeps its target');
+  assert.deepEqual(
+    armOnly.target,
+    { window: 'w', runtimeId: 'r1', className: null },
+    'arm-only input keeps its target'
+  );
 });
 test('focus watcher reports leaving and returning, from the foreground window and the focused element', async t => {
   let fg = 'w',

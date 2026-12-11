@@ -258,6 +258,11 @@ function startManualRecognition(modelRoot, send) {
         const s = streams.get(e.captureId);
         if (s && s.camera && !s.closed && !s.closing) s.vad.flushTurn();
       }
+      if (e.type === 'playback-gate') {
+        const s = streams.get(e.captureId);
+        if (s && !s.closed)
+          s.vad.setGate(e.active === true, { bargeIn: e.bargeIn === true, prerollSeconds: e.prerollSeconds });
+      }
       if (e.type === 'capture-close') {
         const s = streams.get(e.captureId);
         if (s && !s.closing) {
