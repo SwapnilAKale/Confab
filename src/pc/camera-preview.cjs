@@ -44,6 +44,12 @@ class CameraPreview {
       this.worker.postMessage({ type: 'hide' });
     } catch {}
   }
+  reset() {
+    if (!this.worker || this.closed) return;
+    try {
+      this.worker.postMessage({ type: 'reset' });
+    } catch {}
+  }
   async close() {
     if (this.closed) return;
     this.closed = true;

@@ -29,7 +29,7 @@ function progress({ label, done, total, final }) {
 (async () => {
   if (action === 'fetch') {
     await models.ensure(root, { progress, log: line => console.log(line) });
-    console.log('All speech models are present and match assets/live-models.json.');
+    console.log('All models are present and match assets/live-models.json.');
     return;
   }
   if (action === 'check') {

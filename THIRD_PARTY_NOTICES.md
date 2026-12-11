@@ -1,6 +1,6 @@
 # Third-party notices
 
-Confab uses the components below. Each keeps its own licence. The speech models are not stored in this repository; they are downloaded into `assets/` (sources and checksums in `assets/live-models.json`), and each keeps its licence files in its folder.
+Confab uses the components below. Each keeps its own licence. The speech and face models are not stored in this repository; they are downloaded into `assets/` (sources and checksums in `assets/live-models.json`), and each keeps its licence files in its folder.
 
 ## Speech models
 
@@ -11,6 +11,12 @@ Confab uses the components below. Each keeps its own licence. The speech models 
 | Piper `en_GB-cori-high` (sherpa-onnx export) | Optional UK English speech synthesis | Public Domain (LibriVox dataset; `MODEL_CARD` is in the model folder). Piper framework is MIT. | Original model: https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/cori/high. Conversion: https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models; setup downloads it from https://huggingface.co/csukuangfj/vits-piper-en_GB-cori-high (revision 37f6efb). |
 | eSpeak NG data (inside `vits-piper-en_US-ljspeech-high/espeak-ng-data`, shared by both Piper voices) | Phonemization for Piper | GPL-3.0 | https://github.com/espeak-ng/espeak-ng |
 | Silero VAD v6.2.3 (`silero_vad.onnx`) | Speech segmenting (finding where speech starts and ends), run by sherpa-onnx | MIT, Copyright (c) 2020-present Silero Team. The licence text is in `assets/models/silero-vad/LICENSE`. | https://github.com/snakers4/silero-vad (tag v6.2.3, commit 5cd7945) |
+
+## Face models (optional camera mode)
+
+| Component | Use | Licence | Source |
+|---|---|---|---|
+| MediaPipe Face Landmarker (`blaze_face_short_range.onnx`, `face_landmarks.onnx`) | Opt-in camera mode face presence, head pose and lip tracking, run via ONNX Runtime (`onnxruntime.dll`) | Apache 2.0 (Google MediaPipe). `ATTRIBUTION.md` and `LICENSE-APACHE-2.0.txt` are in `assets/models/mediapipe-face/`. | Original models: https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker (`face_landmarker.task`). ONNX conversions downloaded by setup: https://huggingface.co/unity/inference-engine-blaze-face (revision 6b3dcfd, `models/blaze_face_short_range.onnx`) and https://huggingface.co/naklitechie/face-landmarks-onnx (revision 575c338, `face_landmarks.onnx`). Verified tensor-for-tensor against Google's official `face_landmarker.task` (no weight modifications). |
 
 ## Libraries
 

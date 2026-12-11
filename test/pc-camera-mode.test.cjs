@@ -1041,11 +1041,13 @@ test('Stage 4 end-to-end with PcController: looking away shows badge, drops spee
 
 test('built-in camera preview: non-activating EX_STYLE, no-network worker, setting/tray toggle, and CameraPool integration', async t => {
   const { EX_STYLE, verdictLabel, lipStyle } = require('../src/pc/camera-preview-native.cjs');
-  // Must have WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW so it never steals focus.
+  // Must have WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW without WS_EX_TRANSPARENT
+  // so it can be moved and edge-resized while never stealing keyboard focus.
   assert.equal(EX_STYLE & 0x8000000, 0x8000000, 'WS_EX_NOACTIVATE set');
-  assert.equal(EX_STYLE & 0x20, 0x20, 'WS_EX_TRANSPARENT set');
+  assert.equal(EX_STYLE & 0x20, 0, 'WS_EX_TRANSPARENT omitted so edges/interior receive mouse drag/resize');
   assert.equal(EX_STYLE & 0x80000, 0x80000, 'WS_EX_LAYERED set');
   assert.equal(EX_STYLE & 0x8, 0x8, 'WS_EX_TOPMOST set');
+  assert.equal(EX_STYLE & 0x80, 0x80, 'WS_EX_TOOLWINDOW set');
   assert.equal(verdictLabel('ready').text, 'Face found');
   assert.equal(verdictLabel('looking-away').text, 'Looking away');
   assert.equal(lipStyle({ lipsMoving: false }).width, 1);
@@ -2266,4 +2268,752 @@ test('Stage 4 Bug 1, 3 & 4: forcedCutAt on grace expiry stops away-speech leak o
     assert.equal(res.verdict?.trimmed, true, `away speech trimmed (never leaked) at turnAwayAt=${turnAwayAt}`);
     assert.ok(res.trim && res.trim.trimmedWords >= 1, `trim recorded at turnAwayAt=${turnAwayAt}`);
   }
+});
+
+// --- Stage 5: Lip motion + Silero (per-piece verdict, unmeasurable skip, preview lipStyle, and diagnostics) ---
+
+test('Stage 5: normal speech, quiet mumbling, and short-word 650 ms lip-tail offset are accepted per piece', async () => {
+  const { LIP_RANGE_MIN, LIP_VEL_MIN } = require('../src/pc/controller-constants.cjs');
+  const { CameraGate, LIP_RANGE_MIN: GATE_R, LIP_VEL_MIN: GATE_V } = require('../src/pc/camera-gate.cjs');
+  assert.equal(LIP_RANGE_MIN, 0.065);
+  assert.equal(LIP_VEL_MIN, 0.3);
+  assert.equal(GATE_R, LIP_RANGE_MIN);
+  assert.equal(GATE_V, LIP_VEL_MIN);
+
+  let now = 1000;
+  const gate = new CameraGate({ clock: () => now });
+  const pushLip = (t, lipGap, outerLip = 0.24 + lipGap * 0.8, mouthW = 0.72) => {
+    now += 100;
+    return gate.push({
+      t: +t.toFixed(2),
+      present: true,
+      yawDeg: 0,
+      pitchDeg: 18,
+      lipGap,
+      outerLip,
+      mouthW,
+      lipsMeasurable: true,
+      maxVal: 200,
+      meanChroma: 12
+    });
+  };
+
+  // Baseline 0.0..0.9 s silent facing.
+  for (let i = 0; i < 10; i++) pushLip(i * 0.1, 0.02);
+
+  // 1) Normal speech (1.0..3.0 s) where lips move in bursts (~50% of frames active, sustained vowel in middle): ACCEPTED per piece!
+  const normalGaps = [
+    0.02, 0.11, 0.17, 0.08, 0.03, 0.14, 0.15, 0.15, 0.15, 0.15, 0.14, 0.04, 0.02, 0.02, 0.03, 0.09, 0.16, 0.07, 0.02,
+    0.02
+  ];
+  const entries = normalGaps.map((g, idx) => pushLip(1.0 + idx * 0.1, g));
+  assert.ok(
+    entries.some(e => e.lipsMoving === true),
+    'live lipsMoving turns true while speaking'
+  );
+  assert.ok(
+    entries.some(e => e.lipsMoving === false),
+    'live lipsMoving turns false during still frames'
+  );
+  const normalVerdict = await gate.acceptTurn({
+    start: 0.4,
+    nativeStart: 1.0,
+    end: 3.5,
+    words: [
+      { raw: ' Normal', text: 'Normal', start: 1.0, end: 1.8 },
+      { raw: ' speech.', text: 'speech.', start: 1.9, end: 2.9 }
+    ]
+  });
+  assert.equal(normalVerdict.accept, true, 'normal speech accepted per piece even with mid-utterance still frames');
+  assert.ok(normalVerdict.lipRange >= 0.065);
+  assert.ok(normalVerdict.lipVel >= 0.3);
+
+  // 2) Quiet mumbling (4.0..5.5 s): small lip motion (lipGap 0.02 -> 0.095 -> 0.02 on just a few frames) -> ACCEPTED!
+  for (let i = 30; i < 40; i++) pushLip(i * 0.1, 0.02);
+  const mumbleGaps = [0.02, 0.02, 0.03, 0.06, 0.095, 0.055, 0.02, 0.02, 0.02, 0.025, 0.02, 0.02, 0.02, 0.02, 0.02];
+  for (let i = 0; i < mumbleGaps.length; i++) pushLip(4.0 + i * 0.1, mumbleGaps[i]);
+  const mumbleVerdict = await gate.acceptTurn({
+    start: 3.5,
+    nativeStart: 4.0,
+    end: 5.9,
+    words: [
+      { raw: ' quiet', text: 'quiet', start: 4.0, end: 4.7 },
+      { raw: ' mumble', text: 'mumble', start: 4.8, end: 5.4 }
+    ]
+  });
+  assert.equal(mumbleVerdict.accept, true, 'quiet mumbling with small lip movement accepted');
+  assert.ok(mumbleVerdict.lipRange >= 0.065 && mumbleVerdict.lipRange < 0.12);
+
+  // 3) Short single word (6.5..6.7 s) whose lip closing motion continues in the 650 ms tail (6.7..7.2 s) -> ACCEPTED!
+  for (let i = 55; i < 65; i++) pushLip(i * 0.1, 0.02);
+  pushLip(6.5, 0.02);
+  pushLip(6.6, 0.06);
+  pushLip(6.7, 0.12);
+  pushLip(6.8, 0.11);
+  pushLip(6.9, 0.06);
+  pushLip(7.0, 0.02);
+  pushLip(7.1, 0.02);
+  const shortVerdict = await gate.acceptTurn({
+    start: 6.0,
+    nativeStart: 6.5,
+    end: 7.2,
+    words: [{ raw: ' Yes.', text: 'Yes.', start: 6.5, end: 6.7 }]
+  });
+  assert.equal(shortVerdict.accept, true, 'short word accepts lip motion in the measured 650 ms post-sound tail');
+});
+
+test('Stage 5: silent face while other audio plays and chewing while audio plays are rejected as no_lip_motion', async () => {
+  const { CameraGate } = require('../src/pc/camera-gate.cjs');
+  let now = 1000;
+  const gate = new CameraGate({ clock: () => now });
+  const pushLip = (t, lipGap, outerLip, mouthW) => {
+    now += 100;
+    return gate.push({
+      t: +t.toFixed(2),
+      present: true,
+      yawDeg: 0,
+      pitchDeg: 18,
+      lipGap,
+      outerLip,
+      mouthW,
+      lipsMeasurable: true,
+      maxVal: 200,
+      meanChroma: 12
+    });
+  };
+
+  // Baseline 0..0.9 s.
+  for (let i = 0; i < 10; i++) pushLip(i * 0.1, 0.02, 0.24, 0.72);
+
+  // 1) Silent face while video/other person speaks (1.0..3.0 s): tiny jitter + 1 noisy velocity blip (like Stage 1 video_playing_me_silent).
+  const silentGaps = [
+    0.02, 0.025, 0.022, 0.028, 0.021, 0.03, 0.048, 0.022, 0.024, 0.02, 0.026, 0.023, 0.021, 0.025, 0.022, 0.024, 0.021,
+    0.026, 0.022, 0.02
+  ];
+  for (let i = 0; i < silentGaps.length; i++) {
+    // Include one brief outerLip/mouthW jitter at i=6 (vel > 0.30, lipRange still ~0.028 < 0.065).
+    pushLip(1.0 + i * 0.1, silentGaps[i], i === 6 ? 0.31 : 0.24, i === 6 ? 0.79 : 0.72);
+  }
+  const silentRes = await gate.acceptTurn({
+    start: 0.4,
+    nativeStart: 1.0,
+    end: 3.4,
+    words: [
+      { raw: ' Video', text: 'Video', start: 1.0, end: 1.6 },
+      { raw: ' narration', text: 'narration', start: 1.7, end: 2.8 }
+    ]
+  });
+  assert.equal(silentRes.accept, false, 'silent face while video/other audio plays is rejected');
+  assert.equal(silentRes.reason, 'no_lip_motion');
+  assert.ok(silentRes.lipRange < 0.065);
+  assert.equal(typeof silentRes.lipVel, 'number');
+
+  // 2) Closed-mouth chewing while audio plays (4.0..6.0 s): jaw/outerLip/mouthW oscillate vigorously (vel > 0.35),
+  //    but inner lips stay closed (lipGap 0.015..0.040 -> lipRange < 0.065) -> REJECTED!
+  for (let i = 30; i < 40; i++) pushLip(i * 0.1, 0.02, 0.24, 0.72);
+  for (let i = 0; i < 20; i++) {
+    const phase = i % 4;
+    const lipGap = [0.016, 0.024, 0.036, 0.022][phase];
+    const outerLip = [0.22, 0.29, 0.33, 0.27][phase];
+    const mouthW = [0.7, 0.76, 0.79, 0.74][phase];
+    pushLip(4.0 + i * 0.1, lipGap, outerLip, mouthW);
+  }
+  const closedChew = await gate.acceptTurn({
+    start: 3.5,
+    nativeStart: 4.0,
+    end: 6.2,
+    words: [
+      { raw: ' Background', text: 'Background', start: 4.0, end: 4.8 },
+      { raw: ' voice', text: 'voice', start: 4.9, end: 5.8 }
+    ]
+  });
+  assert.equal(closedChew.accept, false, 'closed-mouth chewing while audio plays is rejected');
+  assert.equal(closedChew.reason, 'no_lip_motion');
+
+  // 3) Slow open-mouth chewing / yawning while audio plays (7.0..9.0 s): lipGap slowly drifts 0.02 -> 0.095 over 1 s
+  //    (lipRange >= 0.065, but lipVel stays slow < 0.30) -> REJECTED!
+  for (let i = 60; i < 70; i++) pushLip(i * 0.1, 0.02, 0.24, 0.72);
+  for (let i = 0; i < 20; i++) {
+    const step = i <= 10 ? i : 20 - i;
+    const lipGap = +(0.02 + step * 0.0075).toFixed(4);
+    pushLip(7.0 + i * 0.1, lipGap, 0.24 + step * 0.004, 0.72);
+  }
+  const slowChew = await gate.acceptTurn({
+    start: 6.5,
+    nativeStart: 7.0,
+    end: 9.2,
+    words: [
+      { raw: ' Slow', text: 'Slow', start: 7.0, end: 7.8 },
+      { raw: ' chew', text: 'chew', start: 7.9, end: 8.8 }
+    ]
+  });
+  assert.equal(slowChew.accept, false, 'slow chewing/yawning with low lip velocity while audio plays is rejected');
+  assert.equal(slowChew.reason, 'no_lip_motion');
+});
+
+test('Stage 5: lips unmeasurable (mouth covered/out-of-frame or too few frames) accepts piece, records skip, and never live-mutes PCM', async t => {
+  const { CameraGate } = require('../src/pc/camera-gate.cjs');
+  const { extractFeatures } = require('../src/pc/face-tracker.cjs');
+  const { lipStyle, formatDiagLine } = require('../src/pc/camera-preview-native.cjs');
+  const diagnose = require('../src/setup/diagnose.cjs');
+  const http = require('node:http');
+
+  // 1) face-tracker.cjs marks lipsMeasurable=false when mouth landmarks fall below the bottom edge of the 640x480 frame.
+  const lm = new Float32Array(478 * 3);
+  const setPt = (idx, x, y, z = 0) => {
+    lm[idx * 3] = x;
+    lm[idx * 3 + 1] = y;
+    lm[idx * 3 + 2] = z;
+  };
+  setPt(33, 90, 90);
+  setPt(263, 170, 90);
+  setPt(127, 60, 120);
+  setPt(356, 200, 120);
+  setPt(10, 130, 40);
+  setPt(2, 130, 140);
+  // Place mouth inside ROI at y=220 -> with roi.y=300, roi.size=256, y_frame = 520 > 480 (clipped below frame!).
+  for (const idx of [0, 13, 14, 17, 61, 82, 87, 291, 312, 317]) setPt(idx, 130, 220);
+  setPt(61, 100, 220);
+  setPt(291, 160, 220);
+  setPt(17, 130, 238);
+  const outOfBounds = extractFeatures(lm, { x: 200, y: 300, size: 256 }, 640, 480);
+  assert.equal(outOfBounds.lipsMeasurable, false, 'mouth clipped out of frame is flagged lipsMeasurable=false');
+  const inBounds = extractFeatures(lm, { x: 200, y: 100, size: 256 }, 640, 480);
+  assert.equal(inBounds.lipsMeasurable, true, 'normal in-frame mouth is flagged lipsMeasurable=true');
+
+  // 2) Preview lipStyle hook turns green while lipsMoving=true and white while false.
+  const movingStyle = lipStyle({ lipsMoving: true });
+  const stillStyle = lipStyle({ lipsMoving: false });
+  assert.notEqual(movingStyle.lineColor, stillStyle.lineColor, 'lipStyle highlights lips when moving');
+  assert.equal(movingStyle.width, 2);
+  assert.equal(stillStyle.width, 1);
+
+  // 3) End-to-end with PcController:
+  //    a) Facing with still lips MUST NOT live-mute PCM (Point 2: lips are verdict-only).
+  //    b) Mouth covered (lipsMeasurable=false) -> piece accepted AND lastCameraLipSkip recorded in status() & Diagnose.
+  //    c) Silent lips with measurable mouth -> dropped as no_lip_motion with lipRange & lipVel in status(), Preview HUD & Diagnose.
+  let gate, onFrameCb;
+  let now = 1000;
+  const { c, state, input } = makeController(t, {
+    cameraMode: true,
+    cameraAudioDelayMs: 250,
+    cameraFactory: () => ({
+      start({ onState, onFrame }) {
+        onFrameCb = onFrame;
+        gate = new CameraGate({ onState, clock: () => now });
+      },
+      acceptTurn: timing => gate.acceptTurn(timing),
+      stop() {},
+      close() {}
+    })
+  });
+  await c.ready();
+  input.emit('capture', { action: 'start', talkback: false });
+  await c.actions;
+
+  const pushFrame = f => {
+    now += 100;
+    const e = gate.push(f);
+    onFrameCb({
+      state: gate.state,
+      firstUsableT: gate.firstUsableT,
+      notFacingSinceT: gate.notFacingSinceT,
+      hadFacing: gate.hadFacing,
+      facing: e.facing,
+      present: e.present,
+      t: e.t
+    });
+    return e;
+  };
+
+  // Push 10 silent facing frames -> PCM MUST remain unmuted (muteFromSample === Infinity)!
+  for (let i = 0; i < 10; i++) {
+    pushFrame({
+      t: i * 0.1,
+      present: true,
+      yawDeg: 0,
+      pitchDeg: 18,
+      lipGap: 0.02,
+      outerLip: 0.24,
+      mouthW: 0.72,
+      lipsMeasurable: true,
+      maxVal: 200,
+      meanChroma: 12
+    });
+  }
+  assert.equal(c.capture.muteFromSample, Infinity, 'still lips while facing NEVER live-mute PCM');
+
+  // Piece 1: silent facing lips (0.1..0.9 s) -> dropped as no_lip_motion!
+  state.emit({
+    type: 'final',
+    text: 'Secret video text',
+    timing: { start: 0.0, nativeStart: 0.1, end: 0.9, reason: 'silence' },
+    alignedRecognizerResult: {
+      tokens: [' Secret', ' video', ' text'],
+      timestamps: [0.1, 0.35, 0.6],
+      durations: [0.2, 0.2, 0.25]
+    }
+  });
+  await wait(30);
+  assert.equal(state.inserts.length, 0, 'silent lips piece rejected');
+  const drop = c.status().lastCameraDrop;
+  assert.equal(drop.reason, 'no_lip_motion');
+  assert.equal(typeof drop.lipRange, 'number');
+  assert.equal(typeof drop.lipVel, 'number');
+  assert.ok(!JSON.stringify(drop).includes('Secret'));
+  const hud = formatDiagLine(drop, null);
+  assert.match(hud, /Drop: no_lip_motion r=\d+\.\d+ v=\d+\.\d+/);
+
+  // Piece 2: mouth covered (lipsMeasurable=false, 2.0..3.0 s) -> accepted & lip skip recorded!
+  for (let i = 20; i <= 30; i++) {
+    pushFrame({
+      t: +(i * 0.1).toFixed(2),
+      present: true,
+      yawDeg: 0,
+      pitchDeg: 18,
+      lipGap: 0.02,
+      outerLip: 0.24,
+      mouthW: 0.72,
+      lipsMeasurable: false,
+      maxVal: 200,
+      meanChroma: 12
+    });
+  }
+  state.emit({
+    type: 'final',
+    text: 'Hand over mouth.',
+    timing: { start: 1.8, nativeStart: 2.0, end: 3.0, reason: 'silence' },
+    alignedRecognizerResult: {
+      tokens: [' Hand', ' over', ' mouth.'],
+      timestamps: [0.2, 0.5, 0.8],
+      durations: [0.25, 0.25, 0.3]
+    }
+  });
+  await wait(30);
+  assert.equal(state.inserts.length, 1, 'unmeasurable mouth piece is accepted');
+  assert.equal(state.inserts[0].text, 'Hand over mouth.');
+  const skip = c.status().lastCameraLipSkip;
+  assert.equal(skip.reason, 'mouth_unmeasurable');
+  assert.equal(skip.frames, 0);
+  assert.equal(c.status().metrics.cameraLipSkipped, 1);
+
+  // Piece 3: too few usable frames (only 2 frames in 4.0..4.8 s) -> accepted & lip skip recorded!
+  pushFrame({
+    t: 4.1,
+    present: true,
+    yawDeg: 0,
+    pitchDeg: 18,
+    lipGap: 0.02,
+    outerLip: 0.24,
+    mouthW: 0.72,
+    lipsMeasurable: true,
+    maxVal: 200,
+    meanChroma: 12
+  });
+  pushFrame({
+    t: 4.4,
+    present: true,
+    yawDeg: 0,
+    pitchDeg: 18,
+    lipGap: 0.02,
+    outerLip: 0.24,
+    mouthW: 0.72,
+    lipsMeasurable: true,
+    maxVal: 200,
+    meanChroma: 12
+  });
+  state.emit({
+    type: 'final',
+    text: 'Brief frame drop.',
+    timing: { start: 4.0, nativeStart: 4.1, end: 4.5, reason: 'silence' },
+    alignedRecognizerResult: {
+      tokens: [' Brief', ' frame', ' drop.'],
+      timestamps: [0.1, 0.25, 0.35],
+      durations: [0.1, 0.1, 0.1]
+    }
+  });
+  await wait(30);
+  assert.equal(state.inserts.length, 2, 'too-few-frames piece is accepted');
+  assert.equal(c.status().lastCameraLipSkip.reason, 'too_few_frames');
+  assert.equal(c.status().lastCameraLipSkip.frames, 2);
+
+  // Diagnose reports both no_lip_motion with lip figures and lastCameraLipSkip (numbers only, no text).
+  const profile = scratch('cam-lip-diag');
+  t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+  const server = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ pid: process.pid, version: '0.10.2', models: 'loaded', ...c.status() }));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const token = 'b'.repeat(64);
+  fs.writeFileSync(path.join(profile, 'auth.json'), JSON.stringify({ token }));
+  fs.writeFileSync(path.join(profile, 'endpoint.json'), JSON.stringify({ pid: process.pid, port }));
+  const checks = await diagnose.run({ profile });
+  const diagText = diagnose.format(checks);
+  assert.match(diagText, /Last camera piece dropped.*no lip movement.*lip range .*lip vel/i);
+  assert.match(diagText, /Last camera lip check skipped.*too few usable frames/i);
+  assert.ok(!diagText.includes('Secret'));
+});
+
+test('camera preview UI: movable, free-aspect edge resize, reset to default on hide, and UI-only lip smoothing', () => {
+  const mod = require('../src/pc/camera-preview-native.cjs');
+  const {
+    CameraPreviewWindow,
+    PREVIEW_W,
+    PREVIEW_H,
+    MIN_W,
+    MIN_H,
+    MAX_W,
+    MAX_H,
+    LIP_UI_HOLD_MS,
+    LIP_UI_FADE_MS,
+    hitTestEdge,
+    applyDrag,
+    blitCoverBgra,
+    computeLipUi,
+    lipStyle
+  } = mod;
+
+  // 1) Hit-test all 4 edges, 4 corners, and interior move region.
+  assert.equal(hitTestEdge(2, 2, 320, 240), 'nw');
+  assert.equal(hitTestEdge(318, 2, 320, 240), 'ne');
+  assert.equal(hitTestEdge(2, 238, 320, 240), 'sw');
+  assert.equal(hitTestEdge(318, 238, 320, 240), 'se');
+  assert.equal(hitTestEdge(160, 2, 320, 240), 'n');
+  assert.equal(hitTestEdge(160, 238, 320, 240), 's');
+  assert.equal(hitTestEdge(2, 120, 320, 240), 'w');
+  assert.equal(hitTestEdge(318, 120, 320, 240), 'e');
+  assert.equal(hitTestEdge(160, 120, 320, 240), 'move');
+
+  // 2) Move, expand, contract, free-aspect reshape, and min/max clamping.
+  const base = { startMouseX: 500, startMouseY: 500, startX: 400, startY: 300, startW: 320, startH: 240 };
+  assert.deepEqual(applyDrag({ ...base, mode: 'move' }, 450, 540), { x: 350, y: 340, w: 320, h: 240 });
+  assert.deepEqual(applyDrag({ ...base, mode: 'e' }, 680, 500), { x: 400, y: 300, w: 500, h: 240 });
+  assert.deepEqual(applyDrag({ ...base, mode: 's' }, 500, 660), { x: 400, y: 300, w: 320, h: 400 });
+  assert.deepEqual(applyDrag({ ...base, mode: 'nw' }, 460, 470), { x: 360, y: 270, w: 360, h: 270 });
+  assert.deepEqual(applyDrag({ ...base, mode: 'se' }, 0, 0), { x: 400, y: 300, w: MIN_W, h: MIN_H });
+  assert.deepEqual(applyDrag({ ...base, mode: 'se' }, 3000, 3000), { x: 400, y: 300, w: MAX_W, h: MAX_H });
+  // Clamping from west/north keeps opposite edge anchored.
+  const clampedW = applyDrag({ ...base, mode: 'w' }, 900, 500);
+  assert.equal(clampedW.w, MIN_W);
+  assert.equal(clampedW.x + clampedW.w, base.startX + base.startW);
+
+  // 3) Aspect-preserving cover blit fills any reshaped rectangle without stretching.
+  const src = new Uint8Array(4 * 4 * 4).fill(180);
+  const dst = new Uint8Array(8 * 4 * 4);
+  const map = blitCoverBgra(src, 4, 4, dst, 8, 4);
+  assert.equal(map.scale, 2);
+  assert.equal(map.ox, 0);
+  assert.equal(map.oy, -2);
+  assert.equal(dst[0], 180);
+  assert.equal(dst[3], 255);
+
+  // 4) UI-only lip visual smoothing: holds across short syllable dips, fades smoothly, clears on look-away/no-face.
+  const t0 = 10000;
+  const active = computeLipUi({ present: true, facing: true, lipsMoving: true }, 0, t0);
+  assert.equal(active.glow, 1);
+  assert.equal(active.activeAt, t0);
+  const held = computeLipUi(
+    { present: true, facing: true, lipsMoving: false },
+    active.activeAt,
+    t0 + LIP_UI_HOLD_MS - 50
+  );
+  assert.equal(held.glow, 1, 'holds green across short mid-sentence syllable dip');
+  const fading = computeLipUi(
+    { present: true, facing: true, lipsMoving: false },
+    active.activeAt,
+    t0 + LIP_UI_HOLD_MS + LIP_UI_FADE_MS / 2
+  );
+  assert.ok(fading.glow > 0.3 && fading.glow < 0.7, 'fades smoothly instead of snapping');
+  const idle = computeLipUi(
+    { present: true, facing: true, lipsMoving: false },
+    active.activeAt,
+    t0 + LIP_UI_HOLD_MS + LIP_UI_FADE_MS + 10
+  );
+  assert.equal(idle.glow, 0);
+  assert.equal(computeLipUi({ present: true, facing: false, lipsMoving: false }, active.activeAt, t0 + 100).glow, 0);
+  assert.equal(computeLipUi({ present: false, facing: false, lipsMoving: false }, active.activeAt, t0 + 100).glow, 0);
+
+  const greenStyle = lipStyle({ lipsMoving: true }, 1);
+  const whiteStyle = lipStyle({ lipsMoving: false }, 0);
+  assert.equal(greenStyle.width, 2);
+  assert.equal(greenStyle.innerWidth, 1);
+  assert.equal(whiteStyle.width, 1);
+  assert.notEqual(greenStyle.lineColor, whiteStyle.lineColor);
+  assert.notEqual(greenStyle.innerColor, whiteStyle.innerColor);
+
+  // 5) Live native preview window: non-activating WM_MOUSEACTIVATE, resize/move updates bounds, hide() resets to default.
+  const win = new CameraPreviewWindow();
+  try {
+    const defX = win.x;
+    const defY = win.y;
+    assert.equal(win.w, PREVIEW_W);
+    assert.equal(win.h, PREVIEW_H);
+    assert.equal(win._wndProc(win.hwnd, 0x0021, 0, 0), 3, 'WM_MOUSEACTIVATE returns MA_NOACTIVATE');
+
+    const bgra = new Uint8Array(PREVIEW_W * PREVIEW_H * 4).fill(60);
+    const landmarks = new Float32Array(478 * 2);
+    win.showFrame({
+      bgra,
+      landmarks,
+      srcW: 640,
+      srcH: 480,
+      present: true,
+      state: 'ready',
+      facing: true,
+      lipsMoving: true
+    });
+    assert.equal(win.visible, true);
+    assert.ok(win.lastLipActiveAt > 0);
+
+    win._applyBounds(120, 90, 480, 210);
+    assert.equal(win.x, 120);
+    assert.equal(win.y, 90);
+    assert.equal(win.w, 480);
+    assert.equal(win.h, 210);
+
+    // Normal dictation stop calls hide(): preserves custom size, shape, and position across dictations.
+    win.hide();
+    assert.equal(win.visible, false);
+    assert.equal(win.x, 120);
+    assert.equal(win.y, 90);
+    assert.equal(win.w, 480);
+    assert.equal(win.h, 210);
+    assert.equal(win.lastLipActiveAt, 0);
+
+    // Explicit resetBounds() (e.g. unticking Camera mode) restores default size, shape, and position.
+    win.resetBounds();
+    assert.equal(win.w, PREVIEW_W);
+    assert.equal(win.h, PREVIEW_H);
+    assert.equal(win.x, defX);
+    assert.equal(win.y, defY);
+  } finally {
+    win.close();
+  }
+});
+
+test('tray menu hides Camera preview when Camera mode is unticked and shows running Version at the bottom', () => {
+  const k = require('koffi');
+  const u = k.load('user32.dll');
+  const itemCount = u.func('int __stdcall GetMenuItemCount(void *menu)');
+  const itemText = u.func('int __stdcall GetMenuStringW(void *menu, uint32 item, uint16 *buf, int max, uint32 flags)');
+  const destroyMenu = u.func('int __stdcall DestroyMenu(void *menu)');
+  const { NativeTray } = require('../src/pc/windows-tray-native.cjs');
+
+  function readLabels(menu) {
+    const out = [];
+    for (let i = 0; i < itemCount(menu); i++) {
+      const b = Buffer.alloc(512);
+      const n = itemText(menu, i, b, 256, 0x400);
+      out.push(n ? b.subarray(0, n * 2).toString('utf16le') : '---');
+    }
+    return out;
+  }
+
+  function buildLabels(state) {
+    const fake = Object.assign(Object.create(NativeTray.prototype), { state, closed: false });
+    const menu = fake.buildMenu();
+    try {
+      return readLabels(menu);
+    } finally {
+      destroyMenu(menu);
+    }
+  }
+
+  // Camera mode OFF -> Camera preview is hidden, Version is shown at the bottom.
+  const off = buildLabels({
+    models: 'loaded',
+    readMode: 'talkback',
+    fullReply: false,
+    badge: true,
+    cameraMode: false,
+    cameraPreview: true,
+    version: '0.10.2'
+  });
+  assert.ok(off.includes('Camera mode'), 'Camera mode toggle is visible');
+  assert.ok(!off.includes('Camera preview'), 'Camera preview is hidden while Camera mode is unticked');
+  assert.equal(off.at(-2), '---');
+  assert.equal(off.at(-1), 'Version: 0.10.2');
+
+  // Camera mode ON -> Camera preview appears right below Camera mode, Version stays at the bottom.
+  const on = buildLabels({
+    models: 'loaded',
+    readMode: 'talkback',
+    fullReply: false,
+    badge: true,
+    cameraMode: true,
+    cameraPreview: true,
+    version: '0.10.2'
+  });
+  const camIdx = on.indexOf('Camera mode');
+  assert.ok(camIdx >= 0);
+  assert.equal(on[camIdx + 1], 'Camera preview', 'Camera preview appears under Camera mode when ticked');
+  assert.equal(on.at(-2), '---');
+  assert.equal(on.at(-1), 'Version: 0.10.2');
+
+  // Legacy tray state without version keeps bottom at Quit Confab (existing tray tests stay unmodified).
+  const legacy = buildLabels({ models: 'loaded', readMode: 'talkback', fullReply: false, badge: true });
+  assert.equal(legacy.at(-1), 'Quit Confab');
+});
+
+test('camera preview preserves bounds across dictations, resets on untick or 15-min inactivity', async t => {
+  const { createCameraPool, PREVIEW_IDLE_RESET_MS } = require('../src/pc/camera-session.cjs');
+  assert.equal(PREVIEW_IDLE_RESET_MS, 15 * 60 * 1000, 'default preview inactivity reset is 15 minutes');
+
+  const dir = scratch('cam-preview-idle');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const modelDir = path.join(dir, 'assets', 'models', 'mediapipe-face');
+  fs.mkdirSync(modelDir, { recursive: true });
+  fs.writeFileSync(path.join(modelDir, 'blaze_face_short_range.onnx'), 'stub');
+  fs.writeFileSync(path.join(modelDir, 'face_landmarks.onnx'), 'stub');
+  const fakeWorker = path.join(dir, 'idle-fake-worker.cjs');
+  fs.writeFileSync(
+    fakeWorker,
+    `'use strict';
+const { parentPort } = require('node:worker_threads');
+let timer = null, sid = 0;
+parentPort.postMessage({ type: 'ready', powerThrottlingOff: true });
+parentPort.on('message', m => {
+  if (m.op === 'start') {
+    sid = m.sessionId;
+    parentPort.postMessage({ id: m.id, ok: true, value: { name: 'Fake', w: 640, h: 480, openMs: 1 } });
+    timer = setInterval(() => {
+      parentPort.postMessage({
+        type: 'frame',
+        sessionId: sid,
+        present: true,
+        yawDeg: 0,
+        pitchDeg: 18,
+        maxVal: 200,
+        meanChroma: 12,
+        inferMs: 2,
+        srcW: 640,
+        srcH: 480,
+        previewBgra: new Uint8Array(16),
+        landmarks: new Float32Array(478 * 2)
+      });
+    }, 15);
+  } else if (m.op === 'stop' || m.op === 'close') {
+    clearInterval(timer);
+    parentPort.postMessage({ id: m.id, ok: true });
+  }
+});`
+  );
+
+  let created = 0,
+    hides = 0,
+    resets = 0,
+    closes = 0;
+  let previewEnabled = true;
+  const pool = createCameraPool(dir, {
+    workerPath: fakeWorker,
+    previewIdleMs: 120,
+    getPreview: () => previewEnabled,
+    createPreview: () => {
+      created++;
+      return {
+        showFrame: () => {},
+        hide: () => hides++,
+        reset: () => resets++,
+        close: () => closes++
+      };
+    }
+  });
+  t.after(() => pool.close());
+
+  // Session 1 -> stop -> Session 2: reuses the same preview instance (size/shape/place preserved).
+  const s1 = pool.createSession();
+  await s1.start({ audioTime: () => 0.5 });
+  await wait(45);
+  await s1.stop();
+  assert.equal(created, 1);
+  assert.equal(closes, 0, 'stopping dictation hides preview without resetting bounds');
+  assert.ok(hides >= 1);
+
+  const s2 = pool.createSession();
+  await s2.start({ audioTime: () => 0.5 });
+  await wait(45);
+  assert.equal(created, 1, 'second dictation keeps the same preview instance and custom bounds');
+
+  // Unticking Camera mode mid-dictation triggers reset() on the active preview.
+  pool.resetPreview();
+  assert.equal(resets, 1, 'resetPreview resets active preview bounds back to default');
+  await s2.stop();
+
+  // Confab activity resets the inactivity countdown (keeps preview alive past 120 ms when touched at 60 ms).
+  await wait(60);
+  pool.touchActivity();
+  await wait(70);
+  assert.equal(closes, 0, 'recent Confab activity defers preview inactivity reset');
+
+  // After full inactivity period without Confab use, preview closes so next open starts fresh at default bounds.
+  await wait(90);
+  assert.equal(closes, 1, 'inactivity period resets preview back to default');
+
+  // Next dictation creates a fresh preview at default bounds; unticking Camera preview closes/resets it immediately.
+  const s3 = pool.createSession();
+  await s3.start({ audioTime: () => 0.5 });
+  await wait(45);
+  assert.equal(created, 2);
+  await s3.stop();
+  previewEnabled = false;
+  pool.setPreview(false);
+  assert.equal(closes, 2, 'unticking Camera preview closes/resets preview immediately');
+});
+
+test('tray menu stays open after toggle/setting clicks and closes on dialogs or quit', async () => {
+  const { NativeTray, shouldKeepMenuOpen } = require('../src/pc/windows-tray-native.cjs');
+
+  // Toggles, modes, speeds, and controls keep the tray menu open.
+  for (const action of [
+    'cameraMode',
+    'cameraPreview',
+    'badge',
+    'mode:talkback',
+    'mode:off',
+    'fullReply',
+    'speed:1.25',
+    'pause',
+    'mute',
+    'checkUpdates',
+    'replayLast',
+    'resumeLast'
+  ]) {
+    assert.equal(shouldKeepMenuOpen(action), true, action + ' should keep tray menu open');
+  }
+  // Dialogs and lifecycle actions close the tray menu.
+  for (const action of [
+    'quit',
+    'restart',
+    'uninstall',
+    'installUpdate',
+    'vocabulary',
+    'agents',
+    'diagnose',
+    'voice',
+    'checkNow',
+    null
+  ]) {
+    assert.equal(shouldKeepMenuOpen(action), false, String(action) + ' should close tray menu');
+  }
+
+  // actionDone reopens the menu at the original anchor with reopen=true only for matching seq.
+  const reopened = [];
+  const fake = Object.assign(Object.create(NativeTray.prototype), {
+    closed: false,
+    menuOpen: false,
+    pendingReopen: { seq: 4, pos: { x: 1420, y: 980 } },
+    menu(pos, opts) {
+      reopened.push({ pos, opts });
+    }
+  });
+  fake.actionDone(3); // stale seq ignored
+  await wait(10);
+  assert.equal(reopened.length, 0);
+  fake.actionDone(4); // matching seq reopens in place with no animation
+  await wait(10);
+  assert.deepEqual(reopened, [{ pos: { x: 1420, y: 980 }, opts: { reopen: true } }]);
+  assert.equal(fake.pendingReopen, null);
 });

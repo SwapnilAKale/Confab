@@ -291,6 +291,7 @@ class PcController {
       lastRefusal: this.lastRefusal || null,
       lastCameraDrop: this.lastCameraDrop || null,
       lastCameraTrim: this.lastCameraTrim || null,
+      lastCameraLipSkip: this.lastCameraLipSkip || null,
       lastCapture: this.lastCapture,
       lastSpeech: this.lastSpeech,
       voice: this.capture?.voice

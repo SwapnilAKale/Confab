@@ -132,6 +132,22 @@ const MENU_ACTIONS = Object.freeze({
 function actionForMenuId(id) {
   return MENU_ACTIONS[id] || null;
 }
+// Actions that open a separate dialog, restart, uninstall, or exit should let the tray menu close.
+// All toggles, modes, speeds, and controls keep the tray menu open so multiple changes can be made at once.
+const CLOSE_MENU_ACTIONS = new Set([
+  'quit',
+  'restart',
+  'uninstall',
+  'installUpdate',
+  'vocabulary',
+  'agents',
+  'diagnose',
+  'voice',
+  'checkNow'
+]);
+function shouldKeepMenuOpen(action) {
+  return !!action && !CLOSE_MENU_ACTIONS.has(action);
+}
 function speedEntries(currentSpeed) {
   return SPEED_ITEMS.map(s => [0x200 | (Math.abs(currentSpeed - s.speed) < 0.001 ? 8 : 0), s.menuId, s.label]);
 }
@@ -156,6 +172,8 @@ class NativeTray {
   constructor({ onAction = () => {}, onError = () => {}, requestMenu } = {}) {
     Object.assign(this, { onAction, onError });
     this.state = { readMode: 'talkback', paused: false, models: 'unloaded' };
+    this.actionSeq = 0;
+    this.pendingReopen = null;
     this.className = 'ConfabTray-' + process.pid + '-' + require('node:crypto').randomUUID();
     this.instance = fn.module(null);
     this.taskbarCreated = fn.regMessage('TaskbarCreated');
@@ -164,6 +182,7 @@ class NativeTray {
       (() => {
         // Return from the shell callback before entering the popup's modal message loop.
         if (this.menuScheduled || this.menuOpen || this.closed) return;
+        this.pendingReopen = null;
         this.menuScheduled = true;
         setImmediate(() => {
           this.menuScheduled = false;
@@ -351,7 +370,7 @@ class NativeTray {
         ...('cameraMode' in this.state
           ? [
               [this.state.cameraMode ? 8 : 0, 23, 'Camera mode'],
-              [this.state.cameraPreview === false ? 0 : 8, 24, 'Camera preview']
+              ...(this.state.cameraMode ? [[this.state.cameraPreview === false ? 0 : 8, 24, 'Camera preview']] : [])
             ]
           : []),
         [0x800, 0, null],
@@ -369,7 +388,13 @@ class NativeTray {
         [0x800, 0, null],
         [this.state.updating ? 1 : 0, 16, 'Restart Confab'],
         [0, 10, 'Uninstall Confab…'],
-        [0, 3, 'Quit Confab']
+        [0, 3, 'Quit Confab'],
+        ...(this.state.version
+          ? [
+              [0x800, 0, null],
+              [2, 0, 'Version: ' + this.state.version]
+            ]
+          : [])
       ]);
       return menu;
     } catch (error) {
@@ -378,29 +403,48 @@ class NativeTray {
       throw error;
     }
   }
-  menu() {
+  menu(pos = null, { reopen = false } = {}) {
     if (this.closed || this.menuOpen) return;
     this.menuOpen = true;
+    this.pendingReopen = null;
     let menu;
     try {
       menu = this.buildMenu();
-      const p = {};
-      if (!fn.cursor(p)) throw Error('Could not position the Confab menu.');
+      const p = pos ? { x: pos.x, y: pos.y } : {};
+      if (!pos && !fn.cursor(p)) throw Error('Could not position the Confab menu.');
       fn.foreground(this.window);
-      const chosen = fn.track(menu, 0x100 | 0x2, p.x, p.y, 0, this.window, null);
+      // TPM_RETURNCMD | TPM_RIGHTBUTTON (+ TPM_NOANIMATION on reopen so toggles stay open seamlessly).
+      const flags = 0x100 | 0x2 | (reopen ? 0x4000 : 0);
+      const chosen = fn.track(menu, flags, p.x, p.y, 0, this.window, null);
       fn.post(this.window, 0, 0, 0);
       const action = actionForMenuId(chosen);
-      if (action) this.onAction(action);
+      if (action) {
+        const seq = ++this.actionSeq;
+        if (shouldKeepMenuOpen(action)) {
+          this.pendingReopen = { seq, pos: { x: p.x, y: p.y } };
+        }
+        this.onAction(action, seq);
+      }
     } catch (error) {
+      this.pendingReopen = null;
       this.onError(error.message);
     } finally {
       if (menu) fn.destroyMenu(menu);
       this.menuOpen = false;
     }
   }
+  actionDone(seq) {
+    if (this.closed || this.menuOpen || !this.pendingReopen || this.pendingReopen.seq !== seq) return;
+    const { pos } = this.pendingReopen;
+    this.pendingReopen = null;
+    setImmediate(() => {
+      if (!this.closed && !this.menuOpen) this.menu(pos, { reopen: true });
+    });
+  }
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.pendingReopen = null;
     if (this.data) fn.notify(2, this.data);
     if (this.icon) fn.destroyIcon(this.icon);
     // Windows can call the procedure during destruction: release it last.
@@ -409,4 +453,4 @@ class NativeTray {
     if (this.callback) k.unregister(this.callback);
   }
 }
-module.exports = { NativeTray, CALLBACK_MESSAGE, hotkeyRows, SPEED_ITEMS, actionForMenuId };
+module.exports = { NativeTray, CALLBACK_MESSAGE, hotkeyRows, SPEED_ITEMS, actionForMenuId, shouldKeepMenuOpen };

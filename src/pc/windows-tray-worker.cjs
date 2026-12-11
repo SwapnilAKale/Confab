@@ -4,7 +4,7 @@
 const { parentPort } = require('node:worker_threads');
 const { NativeTray } = require('./windows-tray-native.cjs');
 const tray = new NativeTray({
-  onAction: action => parentPort.postMessage({ type: 'action', action }),
+  onAction: (action, seq) => parentPort.postMessage({ type: 'action', action, seq }),
   onError: message => parentPort.postMessage({ type: 'error', message })
 });
 // The status badge shares this thread; a badge failure never takes the tray down.
@@ -22,6 +22,7 @@ const poll = setInterval(() => {
 }, 20);
 parentPort.on('message', e => {
   if (e.type === 'state') tray.update(e.state);
+  else if (e.type === 'actionDone') tray.actionDone(e.seq);
   else if (e.type === 'notification') tray.failure(e.message);
   else if (e.type === 'info') tray.info(e.message);
   else if (e.type === 'badge')

@@ -8,7 +8,8 @@ Local, offline dictation for Windows, with spoken replies from your coding agent
 - **Dictate anywhere.** Press a hotkey, speak, press again: the text is pasted into the box you were typing in. It is never sent with Enter, so you review it first. Terminals are the exception: there the text is copied to the clipboard instead (see [Terminals](#terminals)).
 - **Talk-back.** Dictate with the talk-back hotkey and the agent's reply to that message is read aloud. Everything else stays silent.
 - **Voice mode.** Talk to your agent hands-free: each thing you say is sent when you pause, the reply is read aloud, and you can interrupt it just by speaking.
-- **Private.** Speech recognition and speech synthesis run on your PC. No audio or text leaves it. By default Confab checks GitHub once a day for a newer release (fetching only a static version file, with no user or machine data sent); untick **Check for updates** in the tray menu to stay completely offline after setup.
+- **Camera mode (optional).** Keep dictation open while you work: Confab pastes what you say only when you are facing the screen and speaking, ignoring other voices and videos. The camera runs only while a session is active, never in the background.
+- **Private.** Speech recognition, speech synthesis and camera tracking run locally on your PC. No audio, video frames or text leave it. By default Confab checks GitHub once a day for a newer release (fetching only a static version file, with no user or machine data sent); untick **Check for updates** in the tray menu to stay completely offline after setup.
 
 Works with Claude Code, Codex, Cursor, Antigravity and other agents with lifecycle hooks (see [Supported agents](docs/SUPPORTED_AGENTS.md)), and with your own agent through a small HTTP call (see [Custom agents](docs/CUSTOM_AGENTS.md)).
 
@@ -36,7 +37,7 @@ Setup takes a few minutes. It:
 
 - checks the PC and says plainly if something is missing;
 - installs an official, signed Node.js for Confab's own use;
-- downloads the speech models (about 1 GB) from their official sources and checks every file against the SHA-256 checksums in [`assets/live-models.json`](assets/live-models.json). If the download is interrupted, run `.\setup.cmd` again and it carries on where it stopped;
+- downloads the speech and camera models (about 1 GB) from their official sources and checks every file against the SHA-256 checksums in [`assets/live-models.json`](assets/live-models.json). If the download is interrupted, run `.\setup.cmd` again and it carries on where it stopped;
 - installs Confab into `%LOCALAPPDATA%\Confab`, starts it, and starts it at every sign-in. **Confab** appears in the Start menu and in **Settings → Apps**;
 - finds the coding agents on the PC and offers to connect each one.
 
@@ -67,7 +68,18 @@ Click into any text box, in any app, then:
 - A dictation can last up to 10 minutes. At 10 minutes it stops by itself with three falling tones, and what you said is pasted as usual. Press the hotkey again to continue.
 - Only the opening of a reply is read: its first paragraph, up to 3 sentences. Tick **Read full reply** in the tray to hear the whole reply. Code, file paths, links and JSON are never read out.
 
-**Tray menu** (click the icon): **Read-aloud** (**Talk-back only**, **Off**, **Read full reply**, **Replay last reply**, **Resume stopped reply**, **Voice…**, **Speed**), **Shortcuts** (live hotkeys, **Pause hotkeys**, **Mute voice mode**), **Status badge near pointer**, **Custom words…**, **Connect agents…**, **Diagnose…**, **Updates** (**Restart to update**, **Check for updates…**, **Check for updates automatically**), **Restart Confab**, **Uninstall Confab…** and **Quit Confab**. After quitting, start it again from **Start → Confab**.
+**Tray menu** (click the icon): **Read-aloud** (**Talk-back only**, **Off**, **Read full reply**, **Replay last reply**, **Resume stopped reply**, **Voice…**, **Speed**), **Shortcuts** (live hotkeys, **Pause hotkeys**, **Mute voice mode**), **Status badge near pointer**, **Camera mode**, **Camera preview**, **Custom words…**, **Connect agents…**, **Diagnose…**, **Updates** (**Restart to update**, **Check for updates…**, **Check for updates automatically**), **Restart Confab**, **Uninstall Confab…** and **Quit Confab**. After quitting, start it again from **Start → Confab**.
+
+### Camera mode
+
+Camera mode is off by default. Tick **Camera mode** in the tray menu to use it with **Ctrl+Shift+8** (dictate) and **Ctrl+Shift+7** (talk-back):
+
+1. Click into a text box and press **Ctrl+Shift+8** (or **Ctrl+Shift+7**). Both the microphone and webcam start, and a small preview window appears in the bottom-right corner if **Camera preview** is ticked.
+2. Speak while facing the screen. Each time you pause — or look away after finishing a sentence — what you said is pasted into the box right away without pressing Enter, and the session stays open.
+3. Other people talking, videos playing while you are silent, or speech while you are turned away are ignored. If you turn away and keep talking to someone else, only the part you said while facing the screen is pasted.
+4. Press the hotkey again to paste anything left and turn off both the camera and the microphone. There is no 10-minute recording limit; the session ends by itself after 10 minutes without accepted speech.
+
+The camera never runs in the background, and frames stay strictly in memory — they are never saved to disk or sent anywhere. If the camera is busy, missing or blocked by Windows privacy settings, camera mode stops with a notification rather than falling back to the microphone alone; untick **Camera mode** in the tray to dictate with the microphone only. Voice mode (**Ctrl+Shift+6**) is unaffected.
 
 ### Voice mode
 
@@ -148,6 +160,8 @@ If Confab cannot read the file (a typing mistake, or a file cut short), it says 
 | `talkbackCapMs` | `7200000` | A talk-back still unused after this long is cleared (10 minutes to 24 hours). |
 | `fullReply` | `false` | Read the whole reply instead of its opening (the tray's **Read full reply**). Overrides `spokenSentences` and `spokenChars` while on. |
 | `badge` | `true` | Show the status badge near the pointer. |
+| `cameraMode` | `false` | Use the webcam during dictation (`Ctrl+Shift+8`) and talk-back (`Ctrl+Shift+7`) so speech is pasted only when you are facing the screen and speaking (the tray's **Camera mode**). |
+| `cameraPreview` | `true` | Show the small bottom-right live preview overlay while a camera-mode session is active (the tray's **Camera preview**). |
 | `checkUpdates` | `true` | Check GitHub once a day for a newer release (fetches only `latest.json`; sends no personal data). An update is installed only if its download matches the SHA-256 published with the release. Set to `false` or untick **Check for updates automatically** in the tray menu to stay offline after setup. |
 | `vad` | see below | How speech is found in the recording: `{"threshold": 0.3, "preSpeechSeconds": 0.75, "minSilenceSeconds": 0.5}`. |
 | `tts` | `ljspeech`, `1.0` | Speech synthesis voice and pacing: `{"voice": "ljspeech", "speed": 1.0, "silenceScale": 0.2}`. `voice` takes `"ljspeech"` (default US English, Public Domain) or `"cori"` (UK English, Public Domain), also selectable from **Read-aloud → Voice…** in the tray; `speed` is `0.5`–`2.0`; `silenceScale` is `0.05`–`1.0`. |

@@ -2,6 +2,15 @@
 
 What changed in each version of Confab, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the dates of each release's commit.
 
+## [Unreleased]
+
+### Added
+
+- **Camera mode** (opt-in, off by default; tray toggle **Camera mode** and `cameraMode` setting). Keeps a dictation (`Ctrl+Shift+8`) or talk-back (`Ctrl+Shift+7`) session open without a 10-minute recording limit, starts the webcam only for the duration of the session, and pastes each accepted piece right away without Enter (ending after 10 minutes with no accepted speech, or on the second hotkey press).
+- **Face presence, head-direction and lip-motion gating** using Google MediaPipe Face Landmarker (`blaze_face_short_range.onnx` + `face_landmarks.onnx`, Apache 2.0) run offline through the bundled ONNX Runtime and Windows Media Foundation. Rejects speech when no face is on camera, when turned away beyond ±25° relative to your own facing pose, or when lips are still while another voice or video plays; flushes finished facing pieces early when you look away and trims trailing away-speech past the glance grace.
+- **Built-in Camera preview** (tray toggle **Camera preview** and `cameraPreview` setting): non-activating bottom-right overlay during active camera-mode sessions showing mirrored video, face contours, green lip highlight while moving, head-direction arrow, muted indicator, and numbers-only drop/trim diagnostics.
+- **Setup & Diagnose support for camera models:** `assets/live-models.json` pins the MediaPipe face models with commit hashes, sizes, SHA-256 checksums, and Apache-2.0 notices so `setup.cmd` downloads and verifies them automatically; Diagnose verifies the face models load and reports recent camera-mode drops, trims, and skipped lip checks (numbers only).
+
 ## [0.10.2] - 2026-12-05
 
 ### Fixed

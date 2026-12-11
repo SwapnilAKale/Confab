@@ -9,6 +9,7 @@ const { CameraGate } = require('./camera-gate.cjs');
 
 const MODEL_FILES = ['blaze_face_short_range.onnx', 'face_landmarks.onnx'];
 const DEFAULT_IDLE_MS = 900000;
+const PREVIEW_IDLE_RESET_MS = 15 * 60 * 1000;
 const DEFAULT_STOP_TIMEOUT_MS = 1500;
 const DEFAULT_FPS = 10;
 
@@ -32,6 +33,7 @@ function createCameraPool(
   {
     modelRoot = null,
     idleMs = DEFAULT_IDLE_MS,
+    previewIdleMs = PREVIEW_IDLE_RESET_MS,
     stopTimeoutMs = DEFAULT_STOP_TIMEOUT_MS,
     fps = DEFAULT_FPS,
     getPreview = () => false,
@@ -49,11 +51,27 @@ function createCameraPool(
   let nextSessionId = 0;
   let activeSession = null;
   let idleTimer = null;
+  let previewIdleTimer = null;
   let closed = false;
 
   function clearIdle() {
     clearTimeout(idleTimer);
     idleTimer = null;
+  }
+
+  function clearPreviewIdle() {
+    clearTimeout(previewIdleTimer);
+    previewIdleTimer = null;
+  }
+
+  function schedulePreviewIdle() {
+    clearPreviewIdle();
+    if (closed || !preview || activeSession) return;
+    previewIdleTimer = setTimeout(() => {
+      previewIdleTimer = null;
+      if (!activeSession) void closePreview();
+    }, previewIdleMs);
+    previewIdleTimer.unref?.();
   }
 
   function updateRef() {
@@ -90,6 +108,7 @@ function createCameraPool(
   }
 
   async function closePreview() {
+    clearPreviewIdle();
     const p = preview;
     preview = null;
     if (p) await Promise.resolve(p.close?.()).catch(() => {});
@@ -222,6 +241,7 @@ function createCameraPool(
         onError = () => {}
       } = {}) {
         clearIdle();
+        clearPreviewIdle();
         errCb = onError;
         gate = new CameraGate({ onState });
         const sessionObj = {
@@ -268,6 +288,7 @@ function createCameraPool(
             hidePreview();
             if (activeSession === sessionObj) activeSession = null;
             scheduleIdle();
+            schedulePreviewIdle();
             errCb(error);
           }
         };
@@ -279,12 +300,14 @@ function createCameraPool(
             hidePreview();
             await callWorker('stop').catch(() => {});
             scheduleIdle();
+            schedulePreviewIdle();
           }
         } catch (error) {
           if (activeSession === sessionObj) activeSession = null;
           gate.markFailed(error);
           hidePreview();
           scheduleIdle();
+          schedulePreviewIdle();
           throw error;
         }
       },
@@ -315,6 +338,7 @@ function createCameraPool(
             if (!ok) await terminateWorker({ force: true });
           }
           scheduleIdle();
+          schedulePreviewIdle();
         }
       },
       close() {
@@ -325,6 +349,7 @@ function createCameraPool(
           activeSession = null;
           if (worker) void callWorker('stop').catch(() => {});
           scheduleIdle();
+          schedulePreviewIdle();
         }
       }
     };
@@ -340,8 +365,22 @@ function createCameraPool(
       }
       if (!enabled) void closePreview();
     },
+    resetPreview() {
+      if (!activeSession) {
+        void closePreview();
+      } else {
+        try {
+          preview?.reset?.();
+        } catch {}
+      }
+    },
+    touchActivity() {
+      if (activeSession) clearPreviewIdle();
+      else schedulePreviewIdle();
+    },
     async close() {
       closed = true;
+      clearPreviewIdle();
       await Promise.all([terminateWorker(), closePreview()]);
     },
     get active() {
@@ -350,4 +389,4 @@ function createCameraPool(
   };
 }
 
-module.exports = { createCameraPool, resolveModelsDir, checkModelFiles, MODEL_FILES };
+module.exports = { createCameraPool, resolveModelsDir, checkModelFiles, MODEL_FILES, PREVIEW_IDLE_RESET_MS };

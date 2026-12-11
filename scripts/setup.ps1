@@ -226,8 +226,8 @@ else {
     Ok 'Libraries installed'
 }
 
-# --- 4. Speech models ---------------------------------------------------------------------------------------------
-Step '4/6  Speech models (about 1 GB on first install; checked against assets\live-models.json)'
+# --- 4. Speech and face models ------------------------------------------------------------------------------------
+Step '4/6  Speech and face models (about 1 GB on first install; checked against assets\live-models.json)'
 # The log does not record what node.exe prints, so the reason for a failure comes back in a file as well.
 $modelError = Join-Path $env:TEMP 'confab-models-error.txt'
 Remove-Item -LiteralPath $modelError -Force -ErrorAction SilentlyContinue
@@ -235,7 +235,7 @@ Remove-Item -LiteralPath $modelError -Force -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) {
     $reason = 'see above'
     if (Test-Path -LiteralPath $modelError) { $reason = (Get-Content -LiteralPath $modelError -Raw).Trim(); Remove-Item -LiteralPath $modelError -Force -ErrorAction SilentlyContinue }
-    Fail ('the speech models could not be downloaded (' + $reason + ').')
+    Fail ('the models could not be downloaded (' + $reason + ').')
 }
 Remove-Item -LiteralPath $downloads -Recurse -Force -ErrorAction SilentlyContinue
 

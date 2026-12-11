@@ -381,7 +381,17 @@ class CameraMode {
       reason: verdict?.reason || 'unknown',
       presentShare: Number.isFinite(verdict?.presentShare) ? verdict.presentShare : null,
       facingShare: Number.isFinite(verdict?.facingShare) ? verdict.facingShare : null,
-      maxAwaySec: Number.isFinite(verdict?.maxAwaySec) ? verdict.maxAwaySec : null
+      maxAwaySec: Number.isFinite(verdict?.maxAwaySec) ? verdict.maxAwaySec : null,
+      ...(Number.isFinite(verdict?.lipRange) ? { lipRange: verdict.lipRange } : {}),
+      ...(Number.isFinite(verdict?.lipVel) ? { lipVel: verdict.lipVel } : {})
+    };
+  }
+  recordCameraLipSkip(verdict) {
+    this.metrics.cameraLipSkipped = (this.metrics.cameraLipSkipped || 0) + 1;
+    this.lastCameraLipSkip = {
+      at: Date.now(),
+      reason: verdict?.lipSkipReason || 'too_few_frames',
+      frames: Number.isFinite(verdict?.lipFrames) ? verdict.lipFrames : 0
     };
   }
   recordCameraTrim(verdict) {
@@ -466,6 +476,7 @@ class CameraMode {
       this.recordCameraDrop(verdict);
       return;
     }
+    if (verdict.lipSkipped === true) this.recordCameraLipSkip(verdict);
     if (verdict.trimmed === true && Number.isInteger(verdict.keepWords)) {
       const kept = sliceKeptText(text, timing?.words, verdict.keepWords);
       if (!kept) {

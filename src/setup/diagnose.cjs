@@ -45,6 +45,29 @@ function loadEngine(root) {
         'exit ' + r.status
       ).trim();
 }
+// Loads the camera face tracker in a separate process (no webcam opened; CI-safe), verifying onnxruntime.dll and
+// both MediaPipe ONNX files load without Smart App Control blocking.
+function loadFaceTracker(root) {
+  const script =
+    'const {FaceTracker}=require(process.argv[1]);const t=new FaceTracker(process.argv[2],{threads:1});t.close();';
+  const r = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      script,
+      path.join(root, 'src', 'pc', 'face-tracker.cjs'),
+      path.join(root, 'assets', 'models', 'mediapipe-face')
+    ],
+    { encoding: 'utf8', windowsHide: true, timeout: 30000, cwd: root }
+  );
+  return r.status === 0
+    ? null
+    : (
+        (r.stderr || '').split(/\r?\n/).find(l => /Error|cannot|failed|blocked/i.test(l)) ||
+        r.stderr ||
+        'exit ' + r.status
+      ).trim();
+}
 async function run({ root = ROOT, profile = profileApi.profileDir(), full = false } = {}) {
   const checks = [],
     add = c => checks.push(c);
@@ -85,6 +108,21 @@ async function run({ root = ROOT, profile = profileApi.profileDir(), full = fals
               : REPAIR
           }
         : { area: 'Models', ok: true, text: 'The speech detector (sherpa-onnx with Silero VAD) loads.' }
+    );
+  }
+  if (pieces && pieces.find(p => /MediaPipe Face/i.test(p.name))?.ok) {
+    const e = loadFaceTracker(root);
+    add(
+      e
+        ? {
+            area: 'Models',
+            ok: false,
+            text: 'The camera face tracker (MediaPipe Face Landmarker via ONNX Runtime) did not load: ' + e,
+            fix: /blocked|policy|0x800711C7|Device Guard|Application Control/i.test(e)
+              ? 'Windows Smart App Control blocked one of its files. Diagnose names it above; run setup again to restore the official files.'
+              : REPAIR
+          }
+        : { area: 'Models', ok: true, text: 'The camera face tracker (MediaPipe Face Landmarker) loads.' }
     );
   }
   // Service
@@ -206,11 +244,19 @@ async function run({ root = ROOT, profile = profileApi.profileDir(), full = fals
       fix: 'The text was put on the clipboard. Click into the box and paste it with Ctrl+V. Keep focus in that box while dictating.'
     });
   }
+  if (health?.cameraMode) {
+    add({
+      area: 'Dictation',
+      ok: true,
+      text: 'Camera mode: on (preview ' + (health.cameraPreview === false ? 'off' : 'on') + ').'
+    });
+  }
   const camDrop = health?.lastCameraDrop;
   if (camDrop) {
     const why = {
       no_face: 'no face on camera',
       looking_away: 'looking away',
+      no_lip_motion: 'no lip movement',
       blocked: 'camera blocked (shutter or lens covered)',
       no_frames: 'no usable camera frames',
       camera_error: 'camera error'
@@ -219,6 +265,8 @@ async function run({ root = ROOT, profile = profileApi.profileDir(), full = fals
     if (Number.isFinite(camDrop.presentShare)) stats.push('present ' + Math.round(camDrop.presentShare * 100) + '%');
     if (Number.isFinite(camDrop.facingShare)) stats.push('facing ' + Math.round(camDrop.facingShare * 100) + '%');
     if (Number.isFinite(camDrop.maxAwaySec)) stats.push('max away ' + camDrop.maxAwaySec.toFixed(2) + ' s');
+    if (Number.isFinite(camDrop.lipRange)) stats.push('lip range ' + camDrop.lipRange.toFixed(3));
+    if (Number.isFinite(camDrop.lipVel)) stats.push('lip vel ' + camDrop.lipVel.toFixed(2));
     const total = health?.metrics?.cameraDropped;
     add({
       area: 'Dictation',
@@ -250,6 +298,29 @@ async function run({ root = ROOT, profile = profileApi.profileDir(), full = fals
         (Number.isFinite(camTrim.trimmedSec) ? ' (' + camTrim.trimmedSec.toFixed(2) + ' s)' : '') +
         ' after turning away.' +
         (total > 1 ? ' Total trimmed: ' + total + '.' : '')
+    });
+  }
+  const camLipSkip = health?.lastCameraLipSkip;
+  if (camLipSkip) {
+    const why = {
+      mouth_unmeasurable: 'mouth covered or out of frame',
+      too_few_frames: 'too few usable frames',
+      no_lip_metrics: 'no lip measurements'
+    }[camLipSkip.reason];
+    const total = health?.metrics?.cameraLipSkipped;
+    add({
+      area: 'Dictation',
+      ok: true,
+      warn: true,
+      text:
+        'Last camera lip check skipped (' +
+        ago(Date.now() - camLipSkip.at) +
+        '): ' +
+        (why || camLipSkip.reason) +
+        ' (' +
+        camLipSkip.frames +
+        ' usable frame(s)).' +
+        (total > 1 ? ' Total skipped: ' + total + '.' : '')
     });
   }
   // Agents

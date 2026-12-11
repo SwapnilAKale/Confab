@@ -8,7 +8,7 @@ let win;
 let timer;
 try {
   win = new CameraPreviewWindow();
-  timer = setInterval(() => win.pump(), 30);
+  timer = setInterval(() => win.pump(), 16);
   parentPort.postMessage({ type: 'ready' });
 } catch (error) {
   parentPort.postMessage({ type: 'error', message: error.message || 'Camera preview failed to start.' });
@@ -22,6 +22,8 @@ parentPort.on('message', m => {
       win.showFrame(m);
     } else if (m.type === 'hide') {
       win.hide();
+    } else if (m.type === 'reset') {
+      win.resetBounds();
     } else if (m.type === 'close') {
       clearInterval(timer);
       win.close();

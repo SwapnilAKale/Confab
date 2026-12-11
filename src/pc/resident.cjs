@@ -327,11 +327,15 @@ async function run(
     } else if (action === 'cameraMode') {
       settings.cameraMode = !settings.cameraMode;
       controller.setCameraMode?.(settings.cameraMode);
-      if (!settings.cameraMode && cameraPool && !cameraPool.active) {
-        const pool = cameraPool;
-        cameraPool = null;
-        cameraPowerThrottlingOff = null;
-        void pool.close();
+      if (!settings.cameraMode && cameraPool) {
+        if (!cameraPool.active) {
+          const pool = cameraPool;
+          cameraPool = null;
+          cameraPowerThrottlingOff = null;
+          void pool.close();
+        } else {
+          cameraPool.resetPreview?.();
+        }
       }
       changed = 'cameraMode';
     } else if (action === 'cameraPreview') {
@@ -429,11 +433,14 @@ async function run(
           profileApi.DAMAGED +
           '.'
       );
+    input?.on?.('capture', () => cameraPool?.touchActivity?.());
+    input?.on?.('voice', () => cameraPool?.touchActivity?.());
     let controls = Promise.resolve();
-    tray.on('action', action => {
+    tray.on('action', (action, seq) => {
       controls = controls
         .then(() => control(action))
-        .catch(() => controller.failure('Tray action failed. Check Confab status.'));
+        .catch(() => controller.failure('Tray action failed. Check Confab status.'))
+        .finally(() => tray.actionDone?.(seq));
     });
     // Bounded request log and counters: status, reason, decision, agent, session/turn ids and time; for a turn that
     // missed a waiting talk-back, its similarity and the two lengths (match).
@@ -687,6 +694,7 @@ async function run(
     tray.update(state());
     let tick = 0;
     timer = setInterval(() => {
+      if (controller.state !== 'idle' || controller.pendingReplies > 0) cameraPool?.touchActivity?.();
       tray.update(state());
       if (++tick % 15 === 0)
         try {

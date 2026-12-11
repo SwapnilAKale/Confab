@@ -9,7 +9,7 @@ class WindowsTray extends EventEmitter {
       this.worker.once('error', reject);
       this.worker.on('message', e => {
         if (e.type === 'ready') resolve();
-        else if (e.type === 'action') this.emit('action', e.action);
+        else if (e.type === 'action') this.emit('action', e.action, e.seq);
         else if (e.type === 'error') {
           reject(Error(e.message));
           this.emit('failure', e.message);
@@ -20,6 +20,9 @@ class WindowsTray extends EventEmitter {
   }
   update(state) {
     if (!this.closed) this.worker.postMessage({ type: 'state', state });
+  }
+  actionDone(seq) {
+    if (!this.closed) this.worker.postMessage({ type: 'actionDone', seq });
   }
   badge(state) {
     if (!this.closed) this.worker.postMessage({ type: 'badge', state });

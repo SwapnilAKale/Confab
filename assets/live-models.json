@@ -1,6 +1,6 @@
 {
- "generated": "2026-12-03",
- "note": "Live speech pieces used by the PC service. Folders are git-ignored; this file records where each came from and the exact bytes in use. Setup (src/setup/models.cjs) downloads each piece from \"download\" and accepts a file only if its size and SHA-256 match the list below. A \"download\" source must name a commit (a Hugging Face revision, a GitHub commit) or a file in this repository, never a release archive, branch or live web page: those can be replaced, and the pinned SHA-256 then fails every new install. \"source\" records where a piece was first published and is not downloaded. \"watch\" is where newer versions appear: scripts/check-model-updates.cjs reports what was published there after \"since\"; move \"since\" forward once those are reviewed. Folders listed under \"retired\" belonged to earlier versions; setup and uninstall delete them.",
+ "generated": "2026-12-11",
+ "note": "Live speech and camera face models used by the PC service. Folders are git-ignored; this file records where each came from and the exact bytes in use. Setup (src/setup/models.cjs) downloads each piece from \"download\" and accepts a file only if its size and SHA-256 match the list below. A \"download\" source must name a commit (a Hugging Face revision, a GitHub commit) or a file in this repository, never a release archive, branch or live web page: those can be replaced, and the pinned SHA-256 then fails every new install. \"source\" records where a piece was first published and is not downloaded. \"watch\" is where newer versions appear: scripts/check-model-updates.cjs reports what was published there after \"since\"; move \"since\" forward once those are reviewed. Folders listed under \"retired\" belonged to earlier versions; setup and uninstall delete them.",
  "pieces": [
   {
    "name": "Parakeet TDT 0.6B v2, int8 (sherpa-onnx export)",
@@ -1978,6 +1978,56 @@
      "path": "tokens.txt",
      "size": 940,
      "sha256": "ef3a7e4a8d1af0c9d4dc45aaae1a6242ebe24a7ed6f3d025a49eb29682784c6d"
+    }
+   ]
+  },
+  {
+   "name": "MediaPipe Face Landmarker (ONNX export)",
+   "use": "opt-in camera mode face presence, head pose and lip tracking, src/pc/face-tracker.cjs via bundled onnxruntime.dll",
+   "path": "assets/models/mediapipe-face",
+   "version": "MediaPipe BlazeFace Short Range + FaceMesh v2 (478 landmarks), ONNX exports",
+   "source": "https://huggingface.co/naklitechie/face-landmarks-onnx",
+   "upstreamModel": "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task",
+   "license": "Apache-2.0 (ATTRIBUTION.md and LICENSE-APACHE-2.0.txt in the folder)",
+   "totalBytes": 5351873,
+   "download": {
+    "extra": {
+     "ATTRIBUTION.md": "repo:assets/notices/mediapipe-face/ATTRIBUTION.md",
+     "LICENSE-APACHE-2.0.txt": "repo:assets/notices/mediapipe-face/LICENSE-APACHE-2.0.txt",
+     "blaze_face_short_range.onnx": "https://huggingface.co/unity/inference-engine-blaze-face/resolve/6b3dcfdd87c36a157477329821bab552eddc8f79/models/blaze_face_short_range.onnx",
+     "face_landmarks.onnx": "https://huggingface.co/naklitechie/face-landmarks-onnx/resolve/575c33816c840c5b156398adb485e4f8d138adc2/face_landmarks.onnx"
+    }
+   },
+   "watch": {
+    "since": "2026-12-11",
+    "githubReleases": "google-ai-edge/mediapipe"
+   },
+   "upstreamCheck": [
+    "2026-12-11: verified face_landmarks.onnx (tf2onnx 1.17.0, 251 float32 weight tensors, 1,199,316 parameters) against Google's official MediaPipe face_landmarker.task (SHA-256 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff) -> face_landmarks_detector.tflite (2,553,590 bytes, SHA-256 c7d54204ce0448474c7f3fa9af494787c0965cbdd6f20fc72867e43046bd43d5) by parsing every ONNX TensorProto initializer and every TFLite FlatBuffer float16 weight tensor (upcast to float32) and comparing sorted values per tensor: 251/251 weight tensors matched with maxAbsDiff = 0",
+    "2026-12-11: verified blaze_face_short_range.onnx (tf2onnx 1.16.1, 70 float32 weight tensors, 101,078 parameters) against face_landmarker.task -> face_detector.tflite (229,746 bytes, SHA-256 b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f) by the same tensor-by-tensor check: 70/70 non-zero weight tensors matched with maxAbsDiff = 0; the 4 remaining TFLite bias tensors (depthwise_conv2d_{1,13,14,15}/Bias, 312 parameters) are all-zero vectors elided by tf2onnx",
+    "ATTRIBUTION.md is written by this project and kept in assets/notices/mediapipe-face",
+    "LICENSE-APACHE-2.0.txt is https://www.apache.org/licenses/LICENSE-2.0.txt as of 2026-12-11, kept in assets/notices/mediapipe-face so a change to that page cannot break setup"
+   ],
+   "files": [
+    {
+     "path": "ATTRIBUTION.md",
+     "size": 1055,
+     "sha256": "0e7fd06ddbaffa8f10afa8fd18d5d64a27488094f47248f7aff9e739c64cb521"
+    },
+    {
+     "path": "LICENSE-APACHE-2.0.txt",
+     "size": 11358,
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+     "path": "blaze_face_short_range.onnx",
+     "size": 418465,
+     "sha256": "587fa34c93de9a523e691669d2405671d67faad86e595e9a63c6d3db401f18f4"
+    },
+    {
+     "path": "face_landmarks.onnx",
+     "size": 4920995,
+     "sha256": "f38c3321ceffbc9e95103480ad38cc3f52e7e1bde2bcee7cd9355d0b9138ac0c"
     }
    ]
   }

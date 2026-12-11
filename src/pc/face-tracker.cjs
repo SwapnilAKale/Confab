@@ -80,7 +80,9 @@ const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], 
 const dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-function extractFeatures(lm, roi) {
+const LIP_CHECK_INDICES = [0, 17, 13, 14, 61, 291];
+
+function extractFeatures(lm, roi, frameW = null, frameH = null) {
   const s = roi.size / 256;
   const pt = idx => [roi.x + lm[idx * 3] * s, roi.y + lm[idx * 3 + 1] * s, lm[idx * 3 + 2] * s];
 
@@ -132,13 +134,37 @@ function extractFeatures(lm, roi) {
     size: side
   };
 
+  const lipGap = innerLipPx / interEye3D;
+  const outerLip = outerLipPx / interEye3D;
+  const mouthW = mouthWPx / interEye3D;
+  let lipsInBounds = true;
+  if (Number.isFinite(frameW) && Number.isFinite(frameH)) {
+    const pad = 4;
+    for (const idx of LIP_CHECK_INDICES) {
+      const p = pt(idx);
+      if (p[0] < pad || p[0] > frameW - pad || p[1] < pad || p[1] > frameH - pad) {
+        lipsInBounds = false;
+        break;
+      }
+    }
+  }
+  const lipsMeasurable =
+    lipsInBounds &&
+    Number.isFinite(lipGap) &&
+    Number.isFinite(outerLip) &&
+    Number.isFinite(mouthW) &&
+    mouthW >= 0.3 &&
+    mouthW <= 1.6 &&
+    outerLip >= 0.04;
+
   return {
     yawDeg: +yawDeg.toFixed(1),
     pitchDeg: +pitchDeg.toFixed(1),
     rollDeg: +rollDeg.toFixed(1),
-    lipGap: +(innerLipPx / interEye3D).toFixed(4),
-    outerLip: +(outerLipPx / interEye3D).toFixed(4),
-    mouthW: +(mouthWPx / interEye3D).toFixed(4),
+    lipGap: +lipGap.toFixed(4),
+    outerLip: +outerLip.toFixed(4),
+    mouthW: +mouthW.toFixed(4),
+    lipsMeasurable,
     nextRoi
   };
 }
@@ -216,7 +242,7 @@ class FaceTracker {
         };
       }
     }
-    const { nextRoi, ...feat } = extractFeatures(res.lm, this.roi);
+    const { nextRoi, ...feat } = extractFeatures(res.lm, this.roi, w, h);
     let landmarks;
     if (includeLandmarks) {
       const s = this.roi.size / 256;

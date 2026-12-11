@@ -193,8 +193,15 @@ test('the live model manifest names a checked download source for every file', (
       'assets/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
       'assets/models/silero-vad',
       'assets/models/vits-piper-en_US-ljspeech-high',
-      'assets/models/vits-piper-en_GB-cori-high'
+      'assets/models/vits-piper-en_GB-cori-high',
+      'assets/models/mediapipe-face'
     ]
+  );
+  const face = m.pieces.find(p => p.path === 'assets/models/mediapipe-face');
+  assert.deepEqual(
+    face.files.map(x => x.path).sort(),
+    ['ATTRIBUTION.md', 'LICENSE-APACHE-2.0.txt', 'blaze_face_short_range.onnx', 'face_landmarks.onnx'],
+    'the camera face model ships with its Apache-2.0 licence and attribution'
   );
   const silero = m.pieces.find(p => p.path === 'assets/models/silero-vad');
   assert.deepEqual(

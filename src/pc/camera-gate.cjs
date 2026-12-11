@@ -17,7 +17,15 @@ const MAX_PRE_FRAME_GAP_SEC = 1.5;
 const MIN_PRESENT_SHARE = 0.4;
 
 // Stage 4 head-pose defaults (all angles relative to the user's own facing-the-screen baseline).
-const { GLANCE_GRACE_SEC } = require('./controller-constants.cjs');
+const {
+  GLANCE_GRACE_SEC,
+  LIP_RANGE_MIN,
+  LIP_VEL_MIN,
+  LIP_WINDOW_SEC,
+  LIP_START_PAD_SEC,
+  LIP_END_PAD_SEC,
+  LIP_MIN_FRAMES
+} = require('./controller-constants.cjs');
 const MAX_YAW_DEG = 25;
 const MAX_PITCH_UP_DEG = 25;
 const MAX_PITCH_DOWN_DEG = 22;
@@ -95,6 +103,52 @@ function computeAwayCut(words, tAway, parts = null) {
   return { keepWords, method: 'look-away' };
 }
 
+function lipVelocityBetween(prev, cur) {
+  const dt = Math.max(0.02, cur.t - prev.t || 0.1);
+  const dInner = Math.abs(cur.lipGap - prev.lipGap);
+  const dOuter =
+    Number.isFinite(cur.outerLip) && Number.isFinite(prev.outerLip) ? Math.abs(cur.outerLip - prev.outerLip) : 0;
+  const dW = Number.isFinite(cur.mouthW) && Number.isFinite(prev.mouthW) ? Math.abs(cur.mouthW - prev.mouthW) : 0;
+  return (dInner + 0.4 * dOuter + 0.25 * dW) / dt;
+}
+
+// Evaluates lip range and velocity over sliding LIP_WINDOW_SEC windows strictly within `frames`
+// (never borrowing frames from before the piece's judged window).
+function evaluateLipSequence(frames, windowSec = LIP_WINDOW_SEC) {
+  const vels = new Array(frames.length).fill(null);
+  for (let i = 1; i < frames.length; i++) {
+    const dt = frames[i].t - frames[i - 1].t;
+    if (dt > 0 && dt <= windowSec) vels[i] = lipVelocityBetween(frames[i - 1], frames[i]);
+  }
+  let maxLipRange = 0;
+  let maxLipVel = 0;
+  for (let i = 0; i < frames.length; i++) {
+    const tEnd = frames[i].t;
+    let minGap = frames[i].lipGap,
+      maxGap = frames[i].lipGap;
+    let count = 0,
+      velSum = 0,
+      velCount = 0;
+    for (let j = i; j >= 0 && tEnd - frames[j].t <= windowSec + 1e-6; j--) {
+      count++;
+      const g = frames[j].lipGap;
+      if (g < minGap) minGap = g;
+      if (g > maxGap) maxGap = g;
+      if (vels[j] !== null) {
+        velSum += vels[j];
+        velCount++;
+      }
+    }
+    if (count >= 2) {
+      const r = maxGap - minGap;
+      const v = velCount > 0 ? velSum / velCount : 0;
+      if (r > maxLipRange) maxLipRange = r;
+      if (v > maxLipVel) maxLipVel = v;
+    }
+  }
+  return { maxLipRange: +maxLipRange.toFixed(3), maxLipVel: +maxLipVel.toFixed(2) };
+}
+
 class CameraGate {
   constructor({
     onState = () => {},
@@ -106,7 +160,13 @@ class CameraGate {
     maxYawDeg = MAX_YAW_DEG,
     maxPitchUpDeg = MAX_PITCH_UP_DEG,
     maxPitchDownDeg = MAX_PITCH_DOWN_DEG,
-    glanceGraceSec = GLANCE_GRACE_SEC
+    glanceGraceSec = GLANCE_GRACE_SEC,
+    lipRangeMin = LIP_RANGE_MIN,
+    lipVelMin = LIP_VEL_MIN,
+    lipWindowSec = LIP_WINDOW_SEC,
+    lipStartPadSec = LIP_START_PAD_SEC,
+    lipEndPadSec = LIP_END_PAD_SEC,
+    lipMinFrames = LIP_MIN_FRAMES
   } = {}) {
     this.onState = onState;
     this.clock = clock;
@@ -118,6 +178,12 @@ class CameraGate {
     this.maxPitchUpDeg = maxPitchUpDeg;
     this.maxPitchDownDeg = maxPitchDownDeg;
     this.glanceGraceSec = glanceGraceSec;
+    this.lipRangeMin = lipRangeMin;
+    this.lipVelMin = lipVelMin;
+    this.lipWindowSec = lipWindowSec;
+    this.lipStartPadSec = lipStartPadSec;
+    this.lipEndPadSec = lipEndPadSec;
+    this.lipMinFrames = lipMinFrames;
     this.frames = [];
     this.state = 'starting';
     this.firstFrameT = null;
@@ -127,6 +193,7 @@ class CameraGate {
     this.notFacingSinceT = null;
     this.lastFacingT = null;
     this.hadFacing = false;
+    this._prevLipFrame = null;
     this.shutterSince = null;
     this.shutterFrames = 0;
     this.baselineSamples = [];
@@ -187,11 +254,46 @@ class CameraGate {
 
     return { facing, relYaw: +relYaw.toFixed(1), relPitch: +relPitch.toFixed(1) };
   }
+  // Updates live lip velocity/range over the trailing LIP_WINDOW_SEC for the preview lipStyle hook.
+  _evaluateLiveLips(entry) {
+    const measurable = entry.present && entry.lipsMeasurable !== false && Number.isFinite(entry.lipGap);
+    if (!measurable) {
+      this._prevLipFrame = null;
+      return { lipMeasurable: false, lipVel: 0, lipRange500: 0, lipVel500: 0, lipsMoving: false };
+    }
+    let lipVel = 0;
+    if (this._prevLipFrame && entry.t - this._prevLipFrame.t <= this.lipWindowSec) {
+      lipVel = lipVelocityBetween(this._prevLipFrame, entry);
+    }
+    this._prevLipFrame = entry;
+    let minGap = entry.lipGap,
+      maxGap = entry.lipGap;
+    let count = 1,
+      velSum = lipVel,
+      velCount = lipVel > 0 ? 1 : 0;
+    for (let i = this.frames.length - 1; i >= 0; i--) {
+      const f = this.frames[i];
+      if (entry.t - f.t > this.lipWindowSec + 1e-6) break;
+      if (!f.lipMeasurable) continue;
+      count++;
+      if (f.lipGap < minGap) minGap = f.lipGap;
+      if (f.lipGap > maxGap) maxGap = f.lipGap;
+      if (Number.isFinite(f.lipVel)) {
+        velSum += f.lipVel;
+        velCount++;
+      }
+    }
+    const lipRange500 = count >= 2 ? +(maxGap - minGap).toFixed(4) : 0;
+    const lipVel500 = count >= 2 && velCount > 0 ? +(velSum / velCount).toFixed(4) : 0;
+    const lipsMoving = entry.facing === true && lipRange500 >= this.lipRangeMin && lipVel500 >= this.lipVelMin;
+    return { lipMeasurable: true, lipVel: +lipVel.toFixed(4), lipRange500, lipVel500, lipsMoving };
+  }
   push(frame) {
     const now = typeof frame.wallMs === 'number' ? frame.wallMs : this.clock();
     const t = Number.isFinite(frame.t) ? frame.t : 0;
     const pose = this._evaluatePose(frame);
     const entry = { ...frame, t, wallMs: now, ...pose };
+    Object.assign(entry, this._evaluateLiveLips(entry));
     this.frames.push(entry);
     // Keep bounded history in RAM for long sessions.
     const cutoff = t - MAX_HISTORY_SEC;
@@ -381,6 +483,38 @@ class CameraGate {
       };
     }
 
+    // Stage 5: per-piece lip motion verdict over [speechStart - LIP_START_PAD_SEC, keptEnd + LIP_END_PAD_SEC].
+    // Verdict only (no live PCM muting). If lips cannot be measured (mouth covered / too few usable frames),
+    // accept the piece and record that the lip check was skipped.
+    const checkLips = (verdict, lipAudioStart, lipAudioEnd) => {
+      const lipWinStart = Math.max(usableT, lipAudioStart - this.lipStartPadSec);
+      const lipWinEnd = lipAudioEnd + this.lipEndPadSec;
+      const inSpan = this.frames.filter(
+        f => f.t >= lipWinStart - FRAME_TOL_SEC && f.t <= lipWinEnd + FRAME_TOL_SEC && f.present && f.facing
+      );
+      const measurable = inSpan.filter(f => f.lipMeasurable);
+      if (measurable.length < this.lipMinFrames) {
+        let lipSkipReason = 'too_few_frames';
+        if (inSpan.some(f => f.lipsMeasurable === false)) lipSkipReason = 'mouth_unmeasurable';
+        else if (inSpan.length >= this.lipMinFrames && inSpan.every(f => !Number.isFinite(f.lipGap)))
+          lipSkipReason = 'no_lip_metrics';
+        return { ...verdict, lipSkipped: true, lipSkipReason, lipFrames: measurable.length };
+      }
+      const { maxLipRange, maxLipVel } = evaluateLipSequence(measurable, this.lipWindowSec);
+      if (maxLipRange < this.lipRangeMin || maxLipVel < this.lipVelMin) {
+        return {
+          accept: false,
+          reason: 'no_lip_motion',
+          presentShare,
+          facingShare,
+          maxAwaySec,
+          lipRange: maxLipRange,
+          lipVel: maxLipVel
+        };
+      }
+      return { ...verdict, lipRange: maxLipRange, lipVel: maxLipVel };
+    };
+
     // 2) Forced grace-expiry cut from controller (notFacingSinceT) OR mid/tail away run > glanceGraceSec:
     //    keep facing prefix and drop trailing away speech when words exist.
     const forcedCutAt = Number.isFinite(timing?.forcedCutAt) ? timing.forcedCutAt : null;
@@ -394,35 +528,42 @@ class CameraGate {
         if (cut.keepWords < words.length) {
           const keptEnd = words[cut.keepWords - 1].end;
           const totalEnd = words[words.length - 1].end;
-          return {
-            accept: true,
-            trimmed: true,
-            keepWords: cut.keepWords,
-            cutAt: +cutTarget.toFixed(2),
-            cutMethod: cut.method,
-            trimmedWords: words.length - cut.keepWords,
-            trimmedSec: +Math.max(0, totalEnd - keptEnd).toFixed(2),
-            presentShare,
-            facingShare,
-            maxAwaySec
-          };
+          return checkLips(
+            {
+              accept: true,
+              trimmed: true,
+              keepWords: cut.keepWords,
+              cutAt: +cutTarget.toFixed(2),
+              cutMethod: cut.method,
+              trimmedWords: words.length - cut.keepWords,
+              trimmedSec: +Math.max(0, totalEnd - keptEnd).toFixed(2),
+              presentShare,
+              facingShare,
+              maxAwaySec
+            },
+            speechStart,
+            keptEnd
+          );
         }
-        return { accept: true, presentShare, facingShare, maxAwaySec };
+        return checkLips({ accept: true, presentShare, facingShare, maxAwaySec }, speechStart, speechEnd);
       }
       return { accept: false, reason: 'looking_away', presentShare, facingShare, maxAwaySec };
     }
 
-    return { accept: true, presentShare, facingShare, maxAwaySec };
+    return checkLips({ accept: true, presentShare, facingShare, maxAwaySec }, speechStart, speechEnd);
   }
 }
 
 module.exports = {
   CameraGate,
   computeAwayCut,
+  evaluateLipSequence,
   isShutterFrame,
   isUsableFrame,
   MAX_YAW_DEG,
   MAX_PITCH_UP_DEG,
   MAX_PITCH_DOWN_DEG,
-  GLANCE_GRACE_SEC
+  GLANCE_GRACE_SEC,
+  LIP_RANGE_MIN,
+  LIP_VEL_MIN
 };
