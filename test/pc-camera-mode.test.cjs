@@ -1155,6 +1155,7 @@ parentPort.on('message', m => {
   assert.equal(created, 1);
   assert.ok(shown.length >= 1, 'preview received frames');
   assert.equal(shown.at(-1).talkback, true, 'preview knows talk-back mode');
+  assert.equal(shown.at(-1).voice, false);
   assert.equal(shown.at(-1).state, 'ready');
   await s1.stop();
   assert.ok(hides >= 1, 'preview hides immediately when session stops');
@@ -2066,6 +2067,8 @@ test('Stage 4 fix (Addition 5): drop and trim diagnostics (numbers only) appear 
   assert.equal(modeBadge({ muted: true, talkback: false }).text, '■ MUTED');
   assert.equal(modeBadge({ muted: false, talkback: false }).text, '● Dictating');
   assert.equal(modeBadge({ muted: false, talkback: true }).text, '◆ Talk-back');
+  assert.equal(modeBadge({ muted: false, voice: true }).text, '◆ Voice mode');
+  assert.equal(modeBadge({ muted: true, voice: true }).text, '■ MUTED');
   const freshHud = formatDiagLine(drop, trim, trim.at + 500);
   assert.match(freshHud, /TRIMMED -3w/);
   assert.match(freshHud, /Drop: looking_away/);

@@ -235,6 +235,7 @@ function createCameraPool(
     return {
       async start({
         talkback = false,
+        voice = false,
         audioTime = () => 0,
         onState = () => {},
         onFrame = () => {},
@@ -275,6 +276,7 @@ function createCameraPool(
                 present: entry.present,
                 state: gate.state,
                 talkback: talkback === true,
+                voice: voice === true,
                 relYaw: entry.relYaw,
                 relPitch: entry.relPitch,
                 facing: entry.facing,

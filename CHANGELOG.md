@@ -2,6 +2,17 @@
 
 What changed in each version of Confab, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the dates of each release's commit.
 
+## [1.2.1] - 2026-12-15
+
+### Changed
+
+- On speakers with **Speaker mode (prevent echo)** off, voice mode no longer stops listening by itself while a reply plays when it cannot tell the reply's echo from your voice. Talking still interrupts the reply, though the reply's echo can interrupt it too. The badge shows **♪ Speaking — to stop echoes, switch on Speaker mode**, and a notification says the same once per voice mode session.
+- The camera preview is labelled **◆ Voice mode** in voice mode, instead of **◆ Talk-back**.
+
+### Removed
+
+- The head-direction arrow on the nose in the camera preview.
+
 ## [1.2.0] - 2026-12-15
 
 ### Added

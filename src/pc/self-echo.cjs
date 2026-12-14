@@ -394,6 +394,7 @@ class VoiceMeter {
     this.frame = Math.round((rate * FRAME_MS) / 1000);
     this.quiet = [];
     this.user = [];
+    this.loose = [];
     this.frames = [];
     this.calibrating = [];
     this.forgotten = 0;
@@ -432,7 +433,8 @@ class VoiceMeter {
         const t = now - ((total - 1 - i) / this.rate) * 1000,
           background = this.background(),
           prevCalibrations = this.selfEcho.calibrations,
-          heard = this.selfEcho.hear(t, rms, Math.max(MIN_RMS, RATIO * background));
+          limit = Math.max(MIN_RMS, RATIO * background),
+          heard = this.selfEcho.hear(t, rms, limit);
         if (this.selfEcho.calibrations !== prevCalibrations) {
           // Calibration just finished: if echo is now known with a good fit, reclassify frames from the calibration
           // window against the learnt delay/gain so opening echo frames don't stay marked USER|UNSURE and hide talkedFrom.
@@ -470,6 +472,8 @@ class VoiceMeter {
         }
         this.user.push(heard.user && pitched);
         if (this.user.length > WINDOW_FRAMES) this.user.shift();
+        this.loose.push(rms >= limit && pitched);
+        if (this.loose.length > WINDOW_FRAMES) this.loose.shift();
         const frameIndex = this.forgotten + this.frames.length;
         this.frames.push((pitched ? USER : 0) | (known ? ECHO : audible ? UNSURE : 0));
         if (this.selfEcho.calibration) this.calibrating.push({ index: frameIndex, t, rms, pitched, background });
@@ -479,6 +483,12 @@ class VoiceMeter {
   }
   voiced() {
     return this.user.length >= WINDOW_FRAMES && this.user.filter(Boolean).length >= LOUD_FRAMES;
+  }
+  // As voiced(), without telling the user from Confab's own echo: a loud, pitched voice, whoever's it is. For speakers
+  // whose echo is not known well enough to tell apart (controller-voice.cjs voiceVoiced), where the reply's own echo
+  // may then count as the user.
+  voicedLoose() {
+    return this.loose.length >= WINDOW_FRAMES && this.loose.filter(Boolean).length >= LOUD_FRAMES;
   }
   // The remembered frames between two moments (seconds of microphone audio).
   between(from, to) {

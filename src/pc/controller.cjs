@@ -243,7 +243,13 @@ class PcController {
       if (this.flash) return { name: this.flash, ...(this.flashReason ? { reason: this.flashReason } : {}) };
       if (this.lastSpeech?.state === 'playing')
         return {
-          name: c.muted ? 'voice-speaking-muted' : this.voiceBargeIn() ? 'voice-speaking' : 'voice-speaking-keys'
+          name: c.muted
+            ? 'voice-speaking-muted'
+            : !this.voiceBargeIn()
+              ? 'voice-speaking-keys'
+              : this.selfEcho.hasSpeakerEcho()
+                ? 'voice-speaking-echo'
+                : 'voice-speaking'
         };
       if (['queued', 'synthesizing'].includes(this.lastSpeech?.state)) return { name: 'preparing' };
       // Camera mode: what is said now would not be sent (camera blocked, no one on screen, looking away).

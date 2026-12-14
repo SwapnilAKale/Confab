@@ -235,6 +235,8 @@ test('Camera mode on: voice mode opens the camera on the same echo-cancelled mic
   assert.deepEqual(c.status().voice.camera, { state: 'ready' });
   assert.equal(c.status().camera.on, false, 'not a camera dictation session');
   assert.equal(camera.opts.audioTime(), 0, 'frames are timed in microphone samples');
+  assert.equal(camera.opts.voice, true, 'the preview is labelled voice mode');
+  assert.equal(camera.opts.talkback, undefined);
   feed(state, tone(0.5, 0.002));
   assert.equal(camera.opts.audioTime(), 0.5);
 

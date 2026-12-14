@@ -117,6 +117,8 @@ const STATES = {
   'voice-listening': { label: '◉ Voice — listening', color: [0, 140, 80] },
   'voice-speaking': { label: '♪ Speaking — talk to interrupt', color: [20, 130, 140] },
   'voice-speaking-keys': { label: '♪ Speaking — muted', color: [20, 130, 140] },
+  // On speakers with Speaker mode off: talking interrupts, and so may the reply's own echo.
+  'voice-speaking-echo': { label: '♪ Speaking — to stop echoes, switch on Speaker mode', color: [20, 130, 140] },
   'voice-focus-moved': { label: '⚠ Focus moved — click back into the box to keep talking', color: [214, 120, 0] },
   'voice-muted': { label: '⊘ Voice — muted (tap Ctrl+Shift to unmute)', color: [90, 90, 100] },
   'voice-speaking-muted': { label: '♪ Speaking — mic muted', color: [20, 130, 140] },

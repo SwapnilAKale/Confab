@@ -90,6 +90,30 @@ test('a quiet voice or sound does not stop the reply, even when it is well above
     }
 });
 
+test('VoiceMeter.voicedLoose hears a loud pitched voice even where the echo check cannot tell it from playback', () => {
+  let now = 1000;
+  const unknownEcho = {
+      clock: () => now,
+      calibrations: 0,
+      calibration: null,
+      hear: () => ({ echo: true, user: false }),
+      sounding: () => true,
+      predicted: () => null,
+      audible: () => true,
+      sure: () => false
+    },
+    meter = new VoiceMeter({ selfEcho: unknownEcho }),
+    voice = speech(1.5, 16000, { seed: 1, pitch: 130 }),
+    k = 0.08 / rms(voice);
+  for (let i = 0; i + 320 <= voice.length; i += 320)
+    meter.push(pcm16(voice.subarray(i, i + 320).map(v => v * k)), (now += 20));
+  assert.equal(meter.voiced(), false, 'the echo-aware check hears no user while the echo is unknown');
+  assert.equal(meter.voicedLoose(), true, 'the loose check hears the loud voice');
+  const quiet = new VoiceMeter({ selfEcho: unknownEcho });
+  for (let i = 0; i < 75; i++) quiet.push(pcm16(new Float32Array(320).fill(0.001)), (now += 20));
+  assert.equal(quiet.voicedLoose(), false, 'near silence is not a voice');
+});
+
 test('a turn counts only when the user spoke up: short words do, quiet speech, a cough and the echo of a reply do not', () => {
   const heard = (sound, { level, noise = 0.002, lead = 2 }) => {
     let now = 1000;

@@ -139,6 +139,7 @@ function lipStyle(frame, glow = frame?.lipsMoving ? 1 : 0) {
 // Top-right HUD mode indicator: highlights MUTED clearly whenever away-gating is zeroing audio.
 function modeBadge(frame) {
   if (frame?.muted) return { text: '■ MUTED', color: rgb(255, 115, 95) };
+  if (frame?.voice) return { text: '◆ Voice mode', color: rgb(90, 205, 215) };
   return frame?.talkback
     ? { text: '◆ Talk-back', color: rgb(195, 160, 255) }
     : { text: '● Dictating', color: rgb(255, 145, 145) };
@@ -606,40 +607,6 @@ class CameraPreviewWindow {
     }
     this.api.fn.polyline(this.memDC, pts, poly.length);
   }
-  _drawHeadDirection(frame, mx, my) {
-    const fn = this.api.fn;
-    if (!frame.landmarks) return;
-    const nx = mx(1);
-    const ny = my(1);
-    const relYaw = Number.isFinite(frame.relYaw) ? frame.relYaw : 0;
-    const relPitch = Number.isFinite(frame.relPitch) ? frame.relPitch : 0;
-    const len = Math.max(30, Math.min(60, Math.round(Math.min(this.w, this.h) * 0.18)));
-    const dx = -Math.sin((relYaw * Math.PI) / 180) * len;
-    const dy = -Math.sin((relPitch * Math.PI) / 180) * len;
-    const tx = Math.round(nx + dx);
-    const ty = Math.round(ny + dy);
-    const color = frame.facing !== false ? rgb(56, 214, 114) : rgb(240, 165, 45);
-    const pen = fn.createPen(0, 2, color);
-    const brush = fn.createBrush(color);
-    const op = fn.select(this.memDC, pen);
-    const ob = fn.select(this.memDC, brush);
-    fn.ellipse(this.memDC, nx - 2, ny - 2, nx + 3, ny + 3);
-    fn.moveTo(this.memDC, nx, ny, null);
-    fn.lineTo(this.memDC, tx, ty);
-    const mag = Math.hypot(dx, dy);
-    if (mag >= 6) {
-      const ux = dx / mag,
-        uy = dy / mag;
-      fn.moveTo(this.memDC, tx, ty, null);
-      fn.lineTo(this.memDC, Math.round(tx - ux * 7 - uy * 4), Math.round(ty - uy * 7 + ux * 4));
-      fn.moveTo(this.memDC, tx, ty, null);
-      fn.lineTo(this.memDC, Math.round(tx - ux * 7 + uy * 4), Math.round(ty - uy * 7 - ux * 4));
-    }
-    fn.select(this.memDC, op);
-    fn.select(this.memDC, ob);
-    fn.deleteObj(pen);
-    fn.deleteObj(brush);
-  }
   _renderFrame(frame) {
     const fn = this.api.fn;
     const src = frame.bgra;
@@ -693,8 +660,6 @@ class CameraPreviewWindow {
       fn.deleteObj(outerPen);
       fn.deleteObj(innerPen);
       fn.deleteObj(lipBrush);
-
-      this._drawHeadDirection(frame, mx, my);
     }
 
     // Flush GDI contours before direct pixel writes for HUD scrims.

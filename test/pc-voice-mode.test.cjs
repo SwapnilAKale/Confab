@@ -2081,7 +2081,7 @@ test('speaker barge-in (Fix B on clean linear speakers): cuts playback, plays ti
   );
 });
 
-test('unreliable speaker echo (hasSpeakerEcho && !sure) and explicit speakerMode disable voice barge-in, prevent listening badge leaks, and finish replies cleanly', async t => {
+test('unreliable speaker echo (hasSpeakerEcho && !sure) keeps voice barge-in on with a Speaker mode hint; explicit speakerMode disables it and finishes replies cleanly', async t => {
   const { wave } = require('../src/service/native-engine.cjs');
   const { c, state, input } = voiceController(t);
   const gates = [];
@@ -2100,7 +2100,11 @@ test('unreliable speaker echo (hasSpeakerEcho && !sure) and explicit speakerMode
   await startVoice(c, input);
   feed(state, tone(2, 0.002));
 
-  // 1) Auto-protection on non-linear leaking driver AEC (r = 0.4 < 0.6, echoLift = 2.2):
+  const { SPEAKER_ECHO_HINT } = require('../src/pc/controller-voice.cjs');
+  const infos = [];
+  c.notify.info = m => infos.push(m);
+  // 1) Non-linear leaking driver AEC (r = 0.4 < 0.6, echoLift = 2.2): speaking still interrupts (the reply's own echo may
+  // too), and the badge and a notification (once per voice mode session) say to switch on Speaker mode.
   c.reply('Reply on leaking laptop speakers.');
   while (c.lastSpeech?.state !== 'playing') await wait(5);
   c.selfEcho.calibration = null;
@@ -2111,22 +2115,18 @@ test('unreliable speaker echo (hasSpeakerEcho && !sure) and explicit speakerMode
   c.refreshBadge();
   assert.equal(c.selfEcho.hasSpeakerEcho(), true);
   assert.equal(c.selfEcho.sure(), false);
-  assert.equal(c.status().voice.interrupt, false, 'unreliable speaker echo disables voice barge-in automatically');
-  assert.equal(c.badgeState().name, 'voice-speaking-keys');
+  assert.equal(c.status().voice.interrupt, true, 'unreliable speaker echo keeps voice barge-in on');
+  assert.equal(c.badgeState().name, 'voice-speaking-echo', 'the badge says to switch on Speaker mode');
   const stopsBefore = state.stopPlayback;
-  // Loud leaked echo burst during playback must NOT cut playback, must NOT light up Voice — listening, and must NOT open gate.
   feed(state, tone(0.6, 0.2), () =>
     state.emit({ type: 'activity', utteranceId: 'gate', timing: { start: 2.2, end: 2.8 }, strong: true, gated: true })
   );
-  assert.equal(state.stopPlayback, stopsBefore, 'leaked echo does not stop playback');
-  assert.equal(c.lastSpeech.state, 'playing');
-  assert.equal(c.capture.listening, false, 'leaked echo does not turn badge to Voice — listening');
-  assert.equal(c.status().voice.playbackGated, true);
+  assert.deepEqual(infos, [SPEAKER_ECHO_HINT], 'the Speaker mode hint is shown once');
+  assert.equal(state.stopPlayback, stopsBefore + 1, 'a loud voice over the reply stops it');
   releaseStream();
   await c.speech;
   await wait(450);
-  assert.equal(c.status().voice.playbackGated, false, 'gate opens cleanly after playback + 400 ms tail');
-  assert.equal(c.badgeState().name, 'voice', 'badge returns to waiting, never stuck on Voice — listening');
+  assert.equal(c.status().voice.playbackGated, false, 'gate opens after the interruption');
 
   // 2) Explicit Speaker mode toggle: forces voice barge-in off even on earphones (gain = 0) or clean speakers.
   c.selfEcho.gain = 0;
@@ -2151,6 +2151,31 @@ test('unreliable speaker echo (hasSpeakerEcho && !sure) and explicit speakerMode
   c.setSpeakerMode(false);
   assert.equal(c.status().voice.speakerMode, false);
   assert.equal(c.status().voice.interrupt, true);
+  assert.equal(infos.length, 1, 'the hint is not repeated in the same voice mode session');
+});
+
+test('on speakers whose echo is not known, a loud pitched voice counts as the user over a reply (voiceVoiced)', async t => {
+  const { c, input } = voiceController(t);
+  await c.ready();
+  await startVoice(c, input);
+  let strict = false,
+    loose = true;
+  c.capture.meter = { voiced: () => strict, voicedLoose: () => loose, speaking: () => false, push() {} };
+  const echo = (speaker, sure) => {
+    c.selfEcho.hasSpeakerEcho = () => speaker;
+    c.selfEcho.sure = () => sure;
+  };
+  echo(false, false);
+  assert.equal(c.voiceVoiced(c.capture), false, 'earphones: only the echo-aware check counts');
+  echo(true, true);
+  assert.equal(c.voiceVoiced(c.capture), false, 'speakers with a known echo: only the echo-aware check counts');
+  echo(true, false);
+  assert.equal(c.voiceVoiced(c.capture), true, 'speakers with an unknown echo: any loud pitched voice counts');
+  loose = false;
+  assert.equal(c.voiceVoiced(c.capture), false);
+  strict = true;
+  echo(false, false);
+  assert.equal(c.voiceVoiced(c.capture), true);
 });
 
 test('Cancel (Ctrl+Shift+0) during voice-mode read-aloud stops only the reply and stays in voice mode; mute/unmute is locked during Speaking — muted', async t => {

@@ -33,6 +33,9 @@ const {
 } = require('./controller-constants.cjs');
 const { wordStarts, wordsOf, evenStarts, alike, wordIntervals } = require('./controller-helpers.cjs');
 const { createStubCameraSession, sliceKeptText, isAwayState, ACTIVITY_QUIET_MS } = require('./controller-camera.cjs');
+// The notification shown once per voice mode session when replies come back through speakers (voiceSpeakerHint).
+const SPEAKER_ECHO_HINT =
+  'Confab hears its replies through your speakers, so their echo can interrupt them. To stop echoes, switch on Speaker mode: tray → Read-aloud → Speaker mode (prevent echo).';
 // Share of `own` words that appear in order in `spoken` (allowing small skips/mishearings), plus the longest run of
 // non-matching words: catches echoed replies even when per-word proportional timing inside a long unit drifted.
 function orderedEchoMatch(own, spoken) {
@@ -174,6 +177,7 @@ class VoiceMode {
           const prevCalibrations = this.selfEcho.calibrations;
           capture.meter.push(pcm, now);
           if (this.selfEcho.calibrations !== prevCalibrations) this.refreshBadge();
+          if (!capture.speakerHinted && this.lastSpeech?.state === 'playing') this.voiceSpeakerHint(capture);
           // Update the listening badge directly from live microphone speech too, so cold-start model loading or VAD
           // worker startup lag never leaves the badge stuck on "waiting" while the user is already speaking.
           if (
@@ -233,7 +237,7 @@ class VoiceMode {
     capture.cameraSession = session;
     try {
       const p = session.start?.({
-        talkback: true,
+        voice: true,
         audioTime: () => capture.samples / 16000,
         onState: next => {
           if (this.capture !== capture || this.closed) return;
@@ -538,7 +542,7 @@ class VoiceMode {
     if (gated && !this.voiceBargeIn()) return;
     // Over a reply, with Camera mode on, only speech that could interrupt it is shown as heard.
     if (gated && capture.voiceCamera && this.voiceCameraLive(capture).speaking !== true) return;
-    const heard = gated ? capture.meter.voiced() : capture.meter.speaking() || (capture.strongStreak || 0) >= 4;
+    const heard = gated ? this.voiceVoiced(capture) : capture.meter.speaking() || (capture.strongStreak || 0) >= 4;
     if (!capture.listening && !heard) return;
     capture.listening = true;
     clearTimeout(capture.listeningTimer);
@@ -622,12 +626,25 @@ class VoiceMode {
     await this.input.request('voice-reset');
     this.refreshBadge();
   }
-  // Speaking stops a reply unless voiceInterrupt is off, Speaker mode is on, or SelfEcho detected speaker echo whose
-  // envelope does not correlate cleanly with playback (e.g. non-linear driver AEC leaking bursts louder than speech).
+  // Speaking stops a reply unless voiceInterrupt is off or Speaker mode is on. On speakers it stays on even when SelfEcho
+  // cannot tell the reply's echo from the user (voiceVoiced): the echo may then stop the reply, and voiceSpeakerHint
+  // says to tick Speaker mode.
   voiceBargeIn() {
-    if (this.bargeIn === false || this.speakerMode === true) return false;
-    if (this.selfEcho.hasSpeakerEcho() && !this.selfEcho.sure()) return false;
-    return true;
+    return this.bargeIn !== false && this.speakerMode !== true;
+  }
+  // Whether the user's voice is heard over a reply (or its acoustic tail) loudly enough to interrupt it. On speakers whose
+  // echo SelfEcho does not know well enough (a non-linear driver AEC leaking bursts, a failed re-calibration), loudness
+  // cannot tell the two apart, so any loud pitched voice counts, the reply's own echo included.
+  voiceVoiced(capture) {
+    if (capture.meter.voiced()) return true;
+    return this.selfEcho.hasSpeakerEcho() && !this.selfEcho.sure() && capture.meter.voicedLoose();
+  }
+  // Confab hears its replies through speakers and Speaker mode is off: once per voice mode session, a notification says
+  // how to stop the echo interrupting replies (the badge also says it while a reply plays, badgeState).
+  voiceSpeakerHint(capture) {
+    if (capture.speakerHinted || !this.voiceBargeIn() || !this.selfEcho.hasSpeakerEcho()) return;
+    capture.speakerHinted = true;
+    this.notify.info?.(SPEAKER_ECHO_HINT);
   }
   receiveVoice(capture, event) {
     if (this.capture !== capture || this.closed) return;
@@ -646,11 +663,20 @@ class VoiceMode {
       // speaking up stops the reply / opens the playback gate when the stricter detector hears speech too (`strong`)
       // and the microphone's loudness says it is the user, not the reply's own echo (VoiceMeter, SelfEcho).
       // With Camera mode on, only a turn sent or an interruption keeps voice mode open (see voiceTurn), not any speech.
-      if (!capture.ending && !capture.voiceCamera && (!event.gated || (this.voiceBargeIn() && capture.meter.voiced())))
+      if (
+        !capture.ending &&
+        !capture.voiceCamera &&
+        (!event.gated || (this.voiceBargeIn() && this.voiceVoiced(capture)))
+      )
         this.voiceIdle(capture);
       const speaking = ['queued', 'synthesizing', 'playing'].includes(this.lastSpeech?.state),
         canOpenTailEarly = capture.playbackGated && !capture.gateDiscardTail;
-      if (this.voiceBargeIn() && (speaking || canOpenTailEarly) && event.strong !== false && capture.meter.voiced()) {
+      if (
+        this.voiceBargeIn() &&
+        (speaking || canOpenTailEarly) &&
+        event.strong !== false &&
+        this.voiceVoiced(capture)
+      ) {
         // Camera mode: the user's voice interrupts only while they face the screen and their lips move. Until the camera
         // sees that, the reply goes on and nothing said over it is sent (the playback gate stays closed).
         if (capture.voiceCamera && !this.voiceCameraAllowsInterrupt(capture)) {
@@ -1072,4 +1098,4 @@ class VoiceMode {
     this.refreshBadge();
   }
 }
-module.exports = { VoiceMode };
+module.exports = { SPEAKER_ECHO_HINT, VoiceMode };
