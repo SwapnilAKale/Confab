@@ -217,7 +217,7 @@ class DictationCapture {
     if (capture?.camera) {
       this.clearCameraTimers(capture);
       this.discardCameraFifo(capture);
-    }
+    } else if (capture?.voiceCamera) this.clearCameraTimers(capture);
     clearTimeout(capture?.gateTimer);
     clearTimeout(capture?.listeningTimer);
     try {
@@ -247,7 +247,7 @@ class DictationCapture {
     if (capture?.camera) {
       this.clearCameraTimers(capture);
       this.discardCameraFifo(capture);
-    }
+    } else if (capture?.voiceCamera) this.clearCameraTimers(capture);
     clearTimeout(capture?.gateTimer);
     clearTimeout(capture?.listeningTimer);
     try {

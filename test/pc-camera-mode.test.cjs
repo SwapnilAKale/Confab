@@ -1,7 +1,8 @@
 'use strict';
 // Stage 2: Camera-mode dictation session mechanics (setting, tray toggle, mid-session pause pastes without Enter,
 // separating space + pasteVerified, mid-paste hotkey stop & cancel, 10-min no-accepted-speech idle stop,
-// whole-session talk-back matching, badge states, and zero impact when off or in voice mode).
+// whole-session talk-back matching, badge states, and zero impact when off). Voice mode with Camera mode on is in
+// pc-voice-camera.test.cjs.
 const { test } = require('node:test'),
   assert = require('node:assert/strict'),
   { EventEmitter } = require('node:events'),
@@ -557,23 +558,33 @@ test('camera mode badge states, slow camera never delays mic, and fail-closed ca
   assert.ok(state.notices.some(n => /Camera unavailable.*another app/i.test(n)));
 });
 
-test('voice mode is unchanged when cameraMode is enabled', async t => {
+test('cameraMode covers voice mode too: the camera judges its turns, on the voice microphone, not a camera dictation session', async t => {
   let cameraCreated = 0;
   const { c, state, input } = makeController(t, {
     cameraMode: true,
     cameraFactory: () => {
       cameraCreated++;
-      return { start() {}, acceptTurn: () => ({ accept: true }), stop() {}, close() {} };
+      return {
+        start({ onState }) {
+          onState('ready');
+        },
+        acceptTurn: () => ({ accept: true }),
+        speakingNow: () => ({ speaking: true }),
+        stop() {},
+        close() {}
+      };
     }
   });
   await c.ready();
   input.emit('voice', { action: 'start' });
   await c.actions;
-  assert.equal(cameraCreated, 0, 'voice mode never starts camera mode');
+  assert.equal(cameraCreated, 1, 'voice mode opens the camera');
   assert.equal(c.status().voice.on, true);
-  assert.equal(c.status().camera.on, false);
-  assert.deepEqual(state.starts, [{ communications: true }]);
-  state.emit(turn('Voice turn', 0, 1));
+  assert.deepEqual(c.status().voice.camera, { state: 'ready' });
+  assert.equal(c.status().camera.on, false, 'not a camera dictation session');
+  assert.deepEqual(state.starts, [{ communications: true }], 'the echo-cancelled voice microphone');
+  assert.deepEqual(state.engineOptions, [{ voice: true, camera: true }]);
+  state.emit(turn('Voice turn here', 0, 1));
   await wait(15);
   assert.equal(state.inserts[0].autoSend, true, 'voice mode still sends with Enter');
 });
@@ -1804,6 +1815,13 @@ test('Stage 4 fix (Addition 3): turn-flush is strictly inert outside camera mode
   assert.equal(forwardedFlushes, 1, 'LazySpeechEngine forwards flushTurn in camera mode');
   lazy.cancel('cam-1');
 
+  await lazy.start('voice-cam-1', () => {}, { voice: true, camera: true });
+  await wait(20);
+  lazy.flushTurn('voice-cam-1');
+  await wait(20);
+  assert.equal(forwardedFlushes, 2, 'LazySpeechEngine forwards flushTurn in voice mode with Camera mode on');
+  lazy.cancel('voice-cam-1');
+
   // 2) Real VadClient + speech-worker.cjs (vad): sending turn-flush directly to worker does nothing when camera=false!
   const wavBuf = fs.readFileSync(path.resolve('test/fixtures/speech-sample.wav'));
   let off = 12;
@@ -1846,6 +1864,11 @@ test('Stage 4 fix (Addition 3): turn-flush is strictly inert outside camera mode
   assert.equal(await runVadFlushTest({ camera: false, voice: false }), 0, 'plain dictation VAD ignores turn-flush');
   assert.equal(await runVadFlushTest({ camera: false, voice: true }), 0, 'voice mode VAD ignores turn-flush');
   assert.equal(await runVadFlushTest({ camera: true, voice: false }), 1, 'camera mode VAD honors turn-flush');
+  assert.equal(
+    await runVadFlushTest({ camera: true, voice: true }),
+    1,
+    'voice mode with Camera mode on: VAD honors turn-flush'
+  );
 });
 
 test('Stage 4 fix (Addition 4): wordIntervals uses alignedRecognizerResult on padded/trimmed short clips and >24 s length-limit joins', async t => {

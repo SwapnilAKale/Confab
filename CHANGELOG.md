@@ -2,6 +2,12 @@
 
 What changed in each version of Confab, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the dates of each release's commit.
 
+## [1.2.0] - 2026-12-15
+
+### Added
+
+- **Camera mode covers voice mode** (the same **Camera mode** tick; no separate setting). In voice mode (**Ctrl+Shift+6**) speech is sent only while you face the screen with your lips moving, the same rule as camera dictation; speech while you look away, or while your lips don't move, is not sent. If you turn away and keep talking, what you said while facing the screen is sent at the first half-second break in the talking, not after the usual 1.2 s pause. Only your voice while you face the screen with your lips moving interrupts a reply (it may stop up to about half a second later than without the camera); with **Speaker mode (prevent echo)** ticked nothing interrupts, as before. Voice mode ends after 10 minutes without anything sent, and ends with a notification if the camera fails. With Camera mode off, voice mode is unchanged.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added

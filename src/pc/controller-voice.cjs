@@ -25,9 +25,14 @@ const {
   BARGE_IN_ONSET_MARGIN_S,
   RESUME_QUIET_MS,
   RESUME_ACTIVE_MS,
-  LISTENING_QUIET_MS
+  LISTENING_QUIET_MS,
+  GLANCE_GRACE_SEC,
+  LOOK_AWAY_FLUSH_DELAY_MS,
+  BARGE_IN_PREROLL_CAMERA_MAX_S,
+  BARGE_IN_BURST_GAP_MS
 } = require('./controller-constants.cjs');
-const { wordStarts, wordsOf, evenStarts, alike } = require('./controller-helpers.cjs');
+const { wordStarts, wordsOf, evenStarts, alike, wordIntervals } = require('./controller-helpers.cjs');
+const { createStubCameraSession, sliceKeptText, isAwayState, ACTIVITY_QUIET_MS } = require('./controller-camera.cjs');
 // Share of `own` words that appear in order in `spoken` (allowing small skips/mishearings), plus the longest run of
 // non-matching words: catches echoed replies even when per-word proportional timing inside a long unit drifted.
 function orderedEchoMatch(own, spoken) {
@@ -83,6 +88,9 @@ class VoiceMode {
       return;
     }
     this.cancelSpeech();
+    // Camera mode covers voice mode too: the camera judges every turn (as a camera dictation piece) and whether speech may
+    // interrupt a reply. The microphone, playback gate and echo handling stay exactly as without it.
+    const withCamera = this.cameraMode === true;
     const capture = (this.capture = {
       id: crypto.randomUUID(),
       parts: [],
@@ -101,15 +109,45 @@ class VoiceMode {
       gateSpans: [],
       clockOrigin: null,
       lastAudioAt: null,
-      strongStreak: 0
+      strongStreak: 0,
+      ...(withCamera
+        ? {
+            voiceCamera: true,
+            cameraState: 'starting',
+            cameraInfo: null,
+            speechPending: false,
+            speechActive: false,
+            awayFlushedTurn: false,
+            graceCutAt: null,
+            awayFlushTimer: null,
+            activityTimer: null,
+            bargeAudioAt: null,
+            bargeWantedAt: null,
+            bargeRefusalCounted: false
+          }
+        : {})
     });
     this.state = 'recording';
     this.metrics.captures++;
     this.flash = null;
     this.refreshBadge();
+    let cameraFailed = null;
     try {
-      await this.engine.start(capture.id, e => this.receiveVoice(capture, e), { voice: true });
+      await this.engine.start(
+        capture.id,
+        e => this.receiveVoice(capture, e),
+        withCamera ? { voice: true, camera: true } : { voice: true }
+      );
       if (this.closed || this.capture !== capture) return;
+      if (withCamera)
+        this.startVoiceCamera(capture, error => {
+          if (this.capture !== capture || this.closed) return;
+          if (!capture.live) cameraFailed = error;
+          else
+            this.actions = this.actions
+              .then(() => this.failVoiceCamera(capture, error))
+              .catch(e => this.failCapture(e));
+        });
       const mode = await this.audio.start(
         pcm => {
           if (this.capture !== capture) return;
@@ -154,6 +192,10 @@ class VoiceMode {
         { communications: true }
       );
       if (this.closed || this.capture !== capture) return;
+      if (cameraFailed) {
+        await this.failVoiceCamera(capture, cameraFailed);
+        return;
+      }
       capture.live = true;
       capture.liveAt = this.clock();
       capture.clockOrigin = capture.liveAt;
@@ -164,6 +206,10 @@ class VoiceMode {
       this.refreshBadge();
       this.lastMicStartMs = Date.now() - capture.pressedAt;
     } catch (error) {
+      if (capture.cameraSession) {
+        this.clearCameraTimers(capture);
+        this.closeCameraSession(capture.cameraSession);
+      }
       if (this.capture !== capture) return;
       this.capture = null;
       this.state = 'ready';
@@ -179,6 +225,196 @@ class VoiceMode {
       return;
     }
     this.voiceIdle(capture);
+  }
+  // Voice mode with Camera mode on: opens the camera session (the same pool and CameraGate as camera dictation) without
+  // delaying the microphone. Camera frames are timed in microphone samples, the timeline of voice turns.
+  startVoiceCamera(capture, onError) {
+    const session = this.cameraFactory ? this.cameraFactory({ capture }) : createStubCameraSession();
+    capture.cameraSession = session;
+    try {
+      const p = session.start?.({
+        talkback: true,
+        audioTime: () => capture.samples / 16000,
+        onState: next => {
+          if (this.capture !== capture || this.closed) return;
+          capture.cameraState = next;
+          this.refreshBadge();
+        },
+        onFrame: info => {
+          if (this.capture !== capture || this.closed) return;
+          capture.cameraInfo = info;
+          this.updateVoiceCameraAway(capture);
+        },
+        getDiagnostics: () => ({
+          muted: capture.muted === true,
+          lastDrop: this.lastCameraDrop || null,
+          lastTrim: this.lastCameraTrim || null
+        }),
+        onError
+      });
+      Promise.resolve(p).catch(onError);
+    } catch (error) {
+      onError(error);
+    }
+  }
+  // The camera failed (busy, denied, unplugged): voice mode ends at once, fail-closed. Turns not yet judged are dropped,
+  // so nothing the camera did not check is sent.
+  async failVoiceCamera(capture, error) {
+    if (this.capture !== capture) return;
+    this.capture = null;
+    clearTimeout(capture.limit);
+    clearTimeout(capture.deadline);
+    clearTimeout(capture.gateTimer);
+    clearTimeout(capture.listeningTimer);
+    this.clearCameraTimers(capture);
+    this.dropResume(capture);
+    this.cancelSpeech();
+    try {
+      this.onDisarm();
+    } catch {}
+    try {
+      await Promise.resolve(this.audio.stop()).catch(() => {});
+    } catch {}
+    this.closeCameraSession(capture.cameraSession);
+    try {
+      this.engine.cancel(capture.id);
+    } catch {}
+    await this.input.request('voice-reset');
+    if (!this.closed) {
+      this.state = 'ready';
+      this.rejectPress(
+        'Camera unavailable: ' +
+          (error?.message || 'the camera could not be opened.') +
+          ' Voice mode stopped. Turn off Camera mode in the tray to use voice mode with the microphone only.'
+      );
+    }
+  }
+  // Whether the camera says the user is speaking to the screen now (CameraGate.speakingNow); a session that cannot tell
+  // says no.
+  voiceCameraLive(capture) {
+    try {
+      return capture.cameraSession?.speakingNow?.() || { speaking: false, reason: 'no_frames' };
+    } catch {
+      return { speaking: false, reason: 'camera_error' };
+    }
+  }
+  // The voice wants to interrupt a reply (the audio checks passed): with Camera mode on, it may only while the user faces
+  // the screen and their lips move. Remembers when the voice first wanted to, for the resume point and the pre-roll, and
+  // counts a refused interruption once per burst of speech.
+  voiceCameraAllowsInterrupt(capture) {
+    const now = this.clock();
+    if (
+      capture.bargeAudioAt === null ||
+      capture.bargeWantedAt === null ||
+      now - capture.bargeWantedAt > BARGE_IN_BURST_GAP_MS
+    ) {
+      capture.bargeAudioAt = now;
+      capture.bargeRefusalCounted = false;
+    }
+    capture.bargeWantedAt = now;
+    const live = this.voiceCameraLive(capture);
+    if (live.speaking === true) {
+      capture.cameraLive = live;
+      return true;
+    }
+    if (!capture.bargeRefusalCounted) {
+      capture.bargeRefusalCounted = true;
+      this.metrics.cameraRefusedInterrupts = (this.metrics.cameraRefusedInterrupts || 0) + 1;
+    }
+    this.lastCameraRefusal = { at: Date.now(), reason: live.reason || 'unknown' };
+    return false;
+  }
+  // Speech heard outside the playback gate keeps a turn open (speechPending) and, until ACTIVITY_QUIET_MS without it,
+  // going on (speechActive): the early send on look-away needs both.
+  voiceCameraActivity(capture) {
+    capture.speechPending = true;
+    capture.speechActive = true;
+    clearTimeout(capture.awayFlushTimer);
+    capture.awayFlushTimer = null;
+    clearTimeout(capture.activityTimer);
+    capture.activityTimer = setTimeout(() => {
+      capture.activityTimer = null;
+      if (this.capture !== capture || this.closed) return;
+      capture.speechActive = false;
+      this.updateVoiceCameraAway(capture);
+    }, ACTIVITY_QUIET_MS);
+    capture.activityTimer.unref?.();
+    this.updateVoiceCameraAway(capture);
+  }
+  // Early send on look-away, as in camera dictation but without muting the microphone: a turn is ended (flushTurn) when
+  // the user has spoken on while turned away for longer than GLANCE_GRACE_SEC (the words from then on are cut from it,
+  // graceCutAt), or LOOK_AWAY_FLUSH_DELAY_MS after they stopped speaking while turned away. What they say after that, still
+  // turned away, starts a new turn that the camera drops.
+  updateVoiceCameraAway(capture) {
+    if (!capture?.cameraSession || capture.ending || this.capture !== capture || this.closed) return;
+    const info = capture.cameraInfo;
+    if (!info || info.firstUsableT === null) return;
+    if (info.facing === true || info.state === 'ready') {
+      clearTimeout(capture.awayFlushTimer);
+      capture.awayFlushTimer = null;
+      return;
+    }
+    if (
+      capture.speechPending &&
+      Number.isFinite(info.notFacingSinceT) &&
+      info.t - info.notFacingSinceT > GLANCE_GRACE_SEC &&
+      !capture.awayFlushedTurn
+    ) {
+      capture.graceCutAt = info.notFacingSinceT;
+      capture.awayFlushedTurn = true;
+      clearTimeout(capture.awayFlushTimer);
+      capture.awayFlushTimer = null;
+      this.engine.flushTurn?.(capture.id);
+      return;
+    }
+    if (!isAwayState(info.state) || !capture.speechPending) return;
+    if (!capture.speechActive && !capture.awayFlushedTurn && !capture.awayFlushTimer) {
+      const waitMs = Number.isFinite(this.lookAwayFlushDelayMs) ? this.lookAwayFlushDelayMs : LOOK_AWAY_FLUSH_DELAY_MS;
+      capture.awayFlushTimer = setTimeout(() => {
+        capture.awayFlushTimer = null;
+        if (this.capture !== capture || capture.ending || this.closed) return;
+        const cur = capture.cameraInfo;
+        if (!cur || !isAwayState(cur.state) || cur.facing === true) return;
+        if (capture.speechActive || !capture.speechPending || capture.awayFlushedTurn) return;
+        capture.awayFlushedTurn = true;
+        this.engine.flushTurn?.(capture.id);
+      }, waitMs);
+      capture.awayFlushTimer.unref?.();
+    }
+  }
+  // The camera's verdict on a finished voice turn, the same as on a camera dictation piece (CameraGate.acceptTurn): null
+  // when it is dropped (no face, looking away, no lip movement), else its text and timing, cut where the user turned away.
+  async judgeVoiceTurn(capture, text, timing, cameraTiming) {
+    let verdict;
+    try {
+      verdict = await capture.cameraSession.acceptTurn(cameraTiming, capture);
+    } catch {
+      verdict = { accept: false, reason: 'camera_error' };
+    }
+    if (this.closed || this.capture !== capture) return null;
+    if (!verdict || verdict.accept !== true) {
+      this.recordCameraDrop(verdict);
+      return null;
+    }
+    if (verdict.lipSkipped === true) this.recordCameraLipSkip(verdict);
+    if (verdict.trimmed === true && Number.isInteger(verdict.keepWords)) {
+      const kept = sliceKeptText(text, cameraTiming.words, verdict.keepWords);
+      if (!kept) {
+        this.recordCameraDrop({ ...verdict, reason: 'looking_away' });
+        return null;
+      }
+      this.recordCameraTrim(verdict);
+      const keptEnd = cameraTiming.words?.[verdict.keepWords - 1]?.end;
+      return {
+        text: kept,
+        timing: {
+          ...timing,
+          starts: timing.starts.slice(0, wordsOf(kept).length),
+          ...(Number.isFinite(keptEnd) ? { end: keptEnd } : {})
+        }
+      };
+    }
+    return { text, timing };
   }
   // While voice barge-in is off during reply playback or its gate ("Speaking — muted"), the mic is already gated off
   // for the read-aloud, so muting or unmuting is locked until playback ends or is cancelled.
@@ -263,11 +499,18 @@ class VoiceMode {
     const nowSec = capture.samples / 16000;
     let prerollSeconds;
     if (bargeIn) {
-      const searchFrom =
-        capture.gateStartedAt !== null ? Math.max(capture.gateStartedAt, nowSec - BARGE_IN_PREROLL_MAX_S) : null;
+      // With Camera mode on, the interruption may have waited for the camera to see the lips move: the pre-roll reaches
+      // back to when the voice first wanted to interrupt (bargeAudioAt), up to BARGE_IN_PREROLL_CAMERA_MAX_S.
+      const camera = capture.voiceCamera === true,
+        maxPreroll = camera ? BARGE_IN_PREROLL_CAMERA_MAX_S : BARGE_IN_PREROLL_MAX_S,
+        lateSec =
+          camera && Number.isFinite(capture.bargeAudioAt)
+            ? Math.max(0, (this.clock() - capture.bargeAudioAt) / 1000)
+            : 0;
+      const searchFrom = capture.gateStartedAt !== null ? Math.max(capture.gateStartedAt, nowSec - maxPreroll) : null;
       const talked = searchFrom !== null ? capture.meter.talkedFrom(searchFrom, nowSec) : null;
-      const raw = talked !== null ? nowSec - talked + BARGE_IN_ONSET_MARGIN_S : BARGE_IN_PREROLL_S;
-      prerollSeconds = Math.max(BARGE_IN_PREROLL_MIN_S, Math.min(BARGE_IN_PREROLL_MAX_S, raw));
+      const raw = talked !== null ? nowSec - talked + BARGE_IN_ONSET_MARGIN_S : BARGE_IN_PREROLL_S + lateSec;
+      prerollSeconds = Math.max(BARGE_IN_PREROLL_MIN_S, Math.min(maxPreroll, raw));
     }
     const openSpan = capture.gateSpans.at(-1);
     if (openSpan && openSpan.to === null)
@@ -293,6 +536,8 @@ class VoiceMode {
   hearing(capture) {
     const gated = this.lastSpeech?.state === 'playing' || capture.playbackGated;
     if (gated && !this.voiceBargeIn()) return;
+    // Over a reply, with Camera mode on, only speech that could interrupt it is shown as heard.
+    if (gated && capture.voiceCamera && this.voiceCameraLive(capture).speaking !== true) return;
     const heard = gated ? capture.meter.voiced() : capture.meter.speaking() || (capture.strongStreak || 0) >= 4;
     if (!capture.listening && !heard) return;
     capture.listening = true;
@@ -332,6 +577,13 @@ class VoiceMode {
     this.refreshBadge();
     await Promise.resolve(this.audio.stop()).catch(() => {});
     this.engine.end(capture.id);
+    // The camera closes with the microphone; the turns still to come are judged on the frames already seen.
+    if (capture.cameraSession) {
+      this.clearCameraTimers(capture);
+      try {
+        Promise.resolve(capture.cameraSession.stop?.()).catch(() => {});
+      } catch {}
+    }
     void Promise.resolve()
       .then(() => (idle ? this.audio.limitCue() : this.audio.cue(false)))
       .catch(() => {});
@@ -355,6 +607,10 @@ class VoiceMode {
     clearTimeout(capture.listeningTimer);
     await capture.turns.catch(() => {});
     if (this.capture !== capture) return;
+    if (capture.cameraSession) {
+      this.clearCameraTimers(capture);
+      this.closeCameraSession(capture.cameraSession);
+    }
     this.capture = null;
     this.state = 'ready';
     this.lastCapture = {
@@ -384,19 +640,43 @@ class VoiceMode {
         capture.resume.lastActivity = Date.now();
         this.resumeLater(capture);
       }
+      // Camera mode: speech outside the playback gate is a turn in progress (for the early send on look-away).
+      if (capture.voiceCamera && !event.gated && !capture.playbackGated) this.voiceCameraActivity(capture);
       // Speech is going on. While a reply is being read or prepared, or its post-playback acoustic tail is draining,
       // speaking up stops the reply / opens the playback gate when the stricter detector hears speech too (`strong`)
       // and the microphone's loudness says it is the user, not the reply's own echo (VoiceMeter, SelfEcho).
-      if (!capture.ending && (!event.gated || (this.voiceBargeIn() && capture.meter.voiced()))) this.voiceIdle(capture);
+      // With Camera mode on, only a turn sent or an interruption keeps voice mode open (see voiceTurn), not any speech.
+      if (!capture.ending && !capture.voiceCamera && (!event.gated || (this.voiceBargeIn() && capture.meter.voiced())))
+        this.voiceIdle(capture);
       const speaking = ['queued', 'synthesizing', 'playing'].includes(this.lastSpeech?.state),
         canOpenTailEarly = capture.playbackGated && !capture.gateDiscardTail;
       if (this.voiceBargeIn() && (speaking || canOpenTailEarly) && event.strong !== false && capture.meter.voiced()) {
+        // Camera mode: the user's voice interrupts only while they face the screen and their lips move. Until the camera
+        // sees that, the reply goes on and nothing said over it is sent (the playback gate stays closed).
+        if (capture.voiceCamera && !this.voiceCameraAllowsInterrupt(capture)) {
+          this.refreshBadge();
+          return;
+        }
+        // When the voice first wanted to interrupt: now, or earlier while the camera had not yet seen the lips move.
+        const wantedAt =
+          capture.voiceCamera && Number.isFinite(capture.bargeAudioAt) ? capture.bargeAudioAt : this.clock();
+        if (capture.voiceCamera && !capture.ending) this.voiceIdle(capture);
         if (speaking) {
           this.metrics.interruptions++;
-          this.lastVoice = { ...this.lastVoice, interruptedAt: this.clock(), selfEcho: this.selfEcho.status() };
+          this.lastVoice = {
+            ...this.lastVoice,
+            interruptedAt: this.clock(),
+            selfEcho: this.selfEcho.status(),
+            ...(capture.voiceCamera
+              ? {
+                  cameraWaitMs: Math.max(0, this.clock() - wantedAt),
+                  cameraLipSkipped: capture.cameraLive?.lipSkipped === true
+                }
+              : {})
+          };
           capture.interruptions = [...(capture.interruptions || []).slice(-4), this.clock()];
           // Where the reply was when the user started talking, so it can go on if they said nothing.
-          const replies = this.resumePoint(this.clock() - BARGE_IN_LEAD_MS);
+          const replies = this.resumePoint(wantedAt - BARGE_IN_LEAD_MS);
           const speakerBargeIn = this.selfEcho.hasSpeakerEcho();
           this.cancelSpeech({ bargeIn: true, speakerBargeIn });
           if (speakerBargeIn) void this.cue('tick');
@@ -410,15 +690,26 @@ class VoiceMode {
           // User spoke up during the short post-playback acoustic tail: open the gate early with pre-roll.
           this.openPlaybackGate(capture, { bargeIn: true });
         }
+        if (capture.voiceCamera) capture.bargeAudioAt = null;
       }
       this.refreshBadge();
       return;
     }
     if (event.type === 'final') {
       // The turn is over, unless the user is already saying the next one.
+      let forcedCutAt = null;
       if (event.timing?.reason !== 'length-limit') {
         capture.strongStreak = 0;
         capture.listening = capture.listening && capture.meter.speaking();
+        if (capture.voiceCamera) {
+          forcedCutAt = capture.graceCutAt;
+          capture.graceCutAt = null;
+          capture.speechPending = false;
+          capture.speechActive = false;
+          capture.awayFlushedTurn = false;
+          this.clearCameraTimers(capture);
+          this.updateVoiceCameraAway(capture);
+        }
       }
       // Speech from while the microphone was muted, or cut off by muting, is never sent.
       if (this.duringMute(capture, event.timing)) {
@@ -438,7 +729,8 @@ class VoiceMode {
         capture.parts.push({
           text: event.text.trim(),
           timing: event.timing,
-          words: wordStarts(event)
+          words: wordStarts(event),
+          ...(capture.voiceCamera ? { intervals: wordIntervals(event) } : {})
         });
       // A turn longer than the detector's 24 s window arrives in pieces; only its real end sends it.
       if (event.timing?.reason === 'length-limit') return;
@@ -451,8 +743,9 @@ class VoiceMode {
         start = parts[0].timing?.start,
         end = parts[parts.length - 1].timing?.end,
         starts = parts.flatMap(p => p.words || evenStarts(p));
+      const cameraTiming = capture.voiceCamera ? this.voiceCameraTiming(parts, forcedCutAt) : null;
       capture.turns = capture.turns
-        .then(() => this.voiceTurn(capture, text, { start, end, starts }))
+        .then(() => this.voiceTurn(capture, text, { start, end, starts }, cameraTiming))
         .catch(e => this.failure('Voice turn failed: ' + (e.message || 'unknown error')));
       return;
     }
@@ -673,11 +966,40 @@ class VoiceMode {
     if (!run && over.filter(w => w.echo).length >= ECHO_SHARE * over.length) own = own.slice(after);
     return own.map(w => w.word).join(' ');
   }
-  // One voice turn: dropped as echo, or recorded as the talk-back dictation, pasted into the voice box and sent.
-  async voiceTurn(capture, text, timing) {
+  // The timing CameraGate.acceptTurn judges a turn by, built as for a camera dictation piece (receiveCamera).
+  voiceCameraTiming(parts, forcedCutAt) {
+    const firstTiming = parts[0].timing,
+      nativeStart = firstTiming?.parts?.[0]?.nativeStart ?? firstTiming?.nativeStart,
+      allParts = parts.flatMap(p => (Array.isArray(p.timing?.parts) ? p.timing.parts : [])),
+      allWords = parts.every(p => Array.isArray(p.intervals) && p.intervals.length)
+        ? parts.flatMap(p => p.intervals)
+        : null;
+    return {
+      start: firstTiming?.start,
+      ...(Number.isFinite(nativeStart) ? { nativeStart } : {}),
+      end: parts[parts.length - 1].timing?.end,
+      reason: parts[parts.length - 1].timing?.reason,
+      ...(allParts.length ? { parts: allParts } : {}),
+      ...(allWords ? { words: allWords } : {}),
+      ...(Number.isFinite(forcedCutAt) ? { forcedCutAt } : {})
+    };
+  }
+  // One voice turn: dropped by the camera (Camera mode) or as echo, or recorded as the talk-back dictation, pasted into
+  // the voice box and sent.
+  async voiceTurn(capture, text, timing, cameraTiming = null) {
     if (this.closed || this.capture !== capture) return;
     capture.heard = true;
     this.metrics.transcripts++;
+    // Camera mode: speech while the user looks away, or without their lips moving, is not sent (as in camera dictation).
+    if (cameraTiming && capture.cameraSession) {
+      const judged = await this.judgeVoiceTurn(capture, text, timing, cameraTiming);
+      if (this.closed || this.capture !== capture) return;
+      if (!judged) {
+        this.turnHeard(capture, false);
+        return;
+      }
+      ({ text, timing } = judged);
+    }
     const own = this.ownWords(capture, text, timing);
     if (!own) {
       if (capture.meter.spokeBetween(timing.start, timing.end)) this.metrics.echoDropped++;
@@ -688,6 +1010,8 @@ class VoiceMode {
     if (own !== text) this.metrics.echoTrimmed = (this.metrics.echoTrimmed || 0) + 1;
     text = own;
     this.turnHeard(capture, true);
+    // Camera mode: only speech that is sent keeps voice mode open (VOICE_IDLE_MS).
+    if (capture.voiceCamera && !capture.ending) this.voiceIdle(capture);
     // After voice mode was ended, speech already heard is only pasted (no Enter, no talk-back), as a dictation: the user
     // reviews it and sends it, or not (stopVoice).
     const final = capture.ending === true;

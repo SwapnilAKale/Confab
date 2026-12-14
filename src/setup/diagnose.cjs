@@ -300,6 +300,31 @@ async function run({ root = ROOT, profile = profileApi.profileDir(), full = fals
         (total > 1 ? ' Total trimmed: ' + total + '.' : '')
     });
   }
+  const camRefusal = health?.lastCameraRefusal;
+  if (camRefusal) {
+    const why = {
+      no_face: 'no face on camera',
+      looking_away: 'looking away',
+      no_lip_motion: 'no lip movement',
+      too_few_frames: 'too few camera frames yet',
+      blocked: 'camera blocked (shutter or lens covered)',
+      no_frames: 'no recent camera frames',
+      camera_error: 'camera error'
+    }[camRefusal.reason];
+    const total = health?.metrics?.cameraRefusedInterrupts;
+    add({
+      area: 'Dictation',
+      ok: true,
+      warn: true,
+      text:
+        'Last voice interruption the camera refused (' +
+        ago(Date.now() - camRefusal.at) +
+        '): ' +
+        (why || camRefusal.reason) +
+        '. The reply went on.' +
+        (total > 1 ? ' Total refused: ' + total + '.' : '')
+    });
+  }
   const camLipSkip = health?.lastCameraLipSkip;
   if (camLipSkip) {
     const why = {

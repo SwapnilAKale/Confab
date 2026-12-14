@@ -24,7 +24,9 @@ const {
   LIP_WINDOW_SEC,
   LIP_START_PAD_SEC,
   LIP_END_PAD_SEC,
-  LIP_MIN_FRAMES
+  LIP_MIN_FRAMES,
+  LIP_LIVE_WINDOW_SEC,
+  LIVE_FRAME_MAX_AGE_SEC
 } = require('./controller-constants.cjs');
 const MAX_YAW_DEG = 25;
 const MAX_PITCH_UP_DEG = 25;
@@ -343,6 +345,24 @@ class CameraGate {
       if (now - this.absentSince >= this.absentDebounceMs) this._setState('no-face');
     }
     return entry;
+  }
+  // Live verdict for voice mode's interruptions (a reply stops for the user's voice only when this says so), at capture
+  // audio time `t`: facing the screen on a recent frame, and lips moving on a frame within the last LIP_LIVE_WINDOW_SEC.
+  // Lips that cannot be measured (mouth covered, no lip metrics) while the user faces the screen count as speaking, as
+  // acceptTurn accepts such a piece; too few frames yet to tell does not. Returns {speaking, reason?, lipSkipped?}.
+  speakingNow(t, { windowSec = LIP_LIVE_WINDOW_SEC, maxAgeSec = LIVE_FRAME_MAX_AGE_SEC } = {}) {
+    if (this.failed) return { speaking: false, reason: 'camera_error' };
+    const last = this.frames.at(-1);
+    if (this.firstUsableT === null || !last) return { speaking: false, reason: 'no_frames' };
+    if (Number.isFinite(t) && t - last.t > maxAgeSec) return { speaking: false, reason: 'no_frames' };
+    if (this.state === 'blocked' && !last.present) return { speaking: false, reason: 'blocked' };
+    if (!last.present) return { speaking: false, reason: 'no_face' };
+    if (!last.facing) return { speaking: false, reason: 'looking_away' };
+    const recent = this.frames.filter(f => f.t >= last.t - windowSec - 1e-6 && f.present && f.facing);
+    if (recent.some(f => f.lipsMoving === true)) return { speaking: true };
+    if (recent.length >= this.lipMinFrames && recent.filter(f => f.lipMeasurable).length < this.lipMinFrames)
+      return { speaking: true, lipSkipped: true, reason: 'lips_unmeasurable' };
+    return { speaking: false, reason: recent.length < this.lipMinFrames ? 'too_few_frames' : 'no_lip_motion' };
   }
   markStopped() {
     this.stopped = true;

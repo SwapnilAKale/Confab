@@ -246,6 +246,12 @@ class PcController {
           name: c.muted ? 'voice-speaking-muted' : this.voiceBargeIn() ? 'voice-speaking' : 'voice-speaking-keys'
         };
       if (['queued', 'synthesizing'].includes(this.lastSpeech?.state)) return { name: 'preparing' };
+      // Camera mode: what is said now would not be sent (camera blocked, no one on screen, looking away).
+      if (c.voiceCamera && !c.muted) {
+        if (c.cameraState === 'blocked') return { name: 'camera-blocked' };
+        if (c.cameraState === 'no-face') return { name: 'camera-no-face' };
+        if (c.cameraState === 'looking-away') return { name: 'camera-away' };
+      }
       // Open and waiting for speech, or listening to speech it hears (hearing in controller-voice.cjs).
       return { name: c.muted ? 'voice-muted' : c.listening ? 'voice-listening' : 'voice' };
     }
@@ -340,9 +346,11 @@ class PcController {
             speakerMode: this.speakerMode === true,
             interrupt: this.voiceBargeIn(),
             resumePending: !!this.capture.resume,
-            selfEcho: this.selfEcho.status()
+            selfEcho: this.selfEcho.status(),
+            ...(this.capture.voiceCamera ? { camera: { state: this.capture.cameraState } } : {})
           }
         : { on: false },
+      ...(this.lastCameraRefusal ? { lastCameraRefusal: this.lastCameraRefusal } : {}),
       cameraMode: this.cameraMode === true,
       camera: this.capture?.camera
         ? {

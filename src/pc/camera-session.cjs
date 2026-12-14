@@ -230,6 +230,7 @@ function createCameraPool(
     let gate = null;
     let stopped = false;
     let errCb = () => {};
+    let now = () => 0;
 
     return {
       async start({
@@ -243,6 +244,7 @@ function createCameraPool(
         clearIdle();
         clearPreviewIdle();
         errCb = onError;
+        now = audioTime;
         gate = new CameraGate({ onState });
         const sessionObj = {
           sessionId: sid,
@@ -314,6 +316,11 @@ function createCameraPool(
       acceptTurn(timing) {
         if (!gate) return { accept: false, reason: 'not_started' };
         return gate.acceptTurn(timing);
+      },
+      // Voice mode: whether the user is speaking to the screen now (CameraGate.speakingNow), for interrupting a reply.
+      speakingNow() {
+        if (!gate) return { speaking: false, reason: 'not_started' };
+        return gate.speakingNow(now());
       },
       async stop() {
         if (stopped) return;

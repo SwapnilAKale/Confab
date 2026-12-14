@@ -24,6 +24,9 @@ function createStubCameraSession() {
     acceptTurn() {
       return { accept: true };
     },
+    speakingNow() {
+      return { speaking: true };
+    },
     stop() {},
     close() {}
   };
@@ -655,4 +658,4 @@ class CameraMode {
   }
 }
 
-module.exports = { CameraMode, createStubCameraSession, sliceKeptText };
+module.exports = { CameraMode, createStubCameraSession, sliceKeptText, isAwayState, ACTIVITY_QUIET_MS };

@@ -67,6 +67,17 @@ const VOICE_IDLE_MS = 10 * 60 * 1000,
   LIP_START_PAD_SEC = 0.05,
   LIP_END_PAD_SEC = 0.65,
   LIP_MIN_FRAMES = 3,
+  // Voice mode with Camera mode on: a reply stops for the user's voice only while they face the screen (on a camera frame
+  // at most LIVE_FRAME_MAX_AGE_SEC old) and a frame within the last LIP_LIVE_WINDOW_SEC showed their lips moving. The
+  // window covers the lip flag's onset lag (up to 0.85 s measured) and the frames it misses while the user speaks.
+  LIP_LIVE_WINDOW_SEC = 1.0,
+  LIVE_FRAME_MAX_AGE_SEC = 0.5,
+  // A camera-confirmed interruption can come up to about 0.5 s later than one from the voice alone, so the speech replayed
+  // into the turn when the reply stops may reach this far back (BARGE_IN_PREROLL_MAX_S otherwise).
+  BARGE_IN_PREROLL_CAMERA_MAX_S = 1.6,
+  // While the camera has not confirmed the lips yet, the voice that wants to interrupt is one burst of speech until it
+  // has not wanted to for this long: the burst's start is when the user started talking.
+  BARGE_IN_BURST_GAP_MS = 600,
   ECHO_SHARE = 0.5,
   OWN_RUN = 4,
   ECHO_DELAY_MS = 1000,
@@ -109,6 +120,10 @@ module.exports = {
   LIP_START_PAD_SEC,
   LIP_END_PAD_SEC,
   LIP_MIN_FRAMES,
+  LIP_LIVE_WINDOW_SEC,
+  LIVE_FRAME_MAX_AGE_SEC,
+  BARGE_IN_PREROLL_CAMERA_MAX_S,
+  BARGE_IN_BURST_GAP_MS,
   ECHO_SHARE,
   OWN_RUN,
   ECHO_DELAY_MS,
