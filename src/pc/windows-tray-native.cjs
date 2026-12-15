@@ -102,6 +102,7 @@ const MODES = [
   [6, 'off', 'Off']
 ];
 const ttsSettings = require('../tts-settings.cjs');
+const promptSettings = require('../prompt-settings.cjs');
 const SPEED_ITEMS = ttsSettings.SPEEDS.map((speed, i) => ({
   menuId: 200 + i,
   speed,
@@ -122,6 +123,7 @@ const MENU_ACTIONS = Object.freeze({
   16: 'restart',
   17: 'vocabulary',
   18: 'voice',
+  19: 'prompt',
   20: 'replayLast',
   22: 'resumeLast',
   23: 'speakerMode',
@@ -144,6 +146,7 @@ const CLOSE_MENU_ACTIONS = new Set([
   'agents',
   'diagnose',
   'voice',
+  'prompt',
   'checkNow'
 ]);
 function shouldKeepMenuOpen(action) {
@@ -157,6 +160,7 @@ const HOTKEY_ROWS = [
   ['capture', 'Dictate'],
   ['talkback', 'Talk-back'],
   ['voice', 'Voice mode'],
+  ['prompt', 'Prompt mode'],
   ['disarm', 'Cancel / Resume'],
   ['arm', 'Arm text box']
 ];
@@ -346,6 +350,7 @@ class NativeTray {
         15,
         this.state.checkingUpdate ? 'Checking for updates…' : 'Check for updates…'
       ];
+      const promptLabel = 'Prompt mode (' + promptSettings.statusLabel(this.state.prompt) + ')…';
       addItems([
         [2, 0, 'Confab: models ' + this.state.models + (this.state.paused ? ' / paused' : '')],
         [0x800, 0, null]
@@ -381,6 +386,7 @@ class NativeTray {
           : []),
         [0x800, 0, null],
         [0, 17, 'Custom words…'],
+        [0, 19, promptLabel],
         [0, 8, 'Connect agents…'],
         [0, 9, 'Diagnose…']
       ]);

@@ -3,8 +3,8 @@
 const crypto = require('node:crypto');
 const { delay } = require('./controller-helpers.cjs');
 class DictationCapture {
-  async startCapture({ talkback = false } = {}) {
-    if (this.cameraMode) return this.startCameraCapture({ talkback });
+  async startCapture({ talkback = false, prompt = false } = {}) {
+    if (this.cameraMode && !prompt) return this.startCameraCapture({ talkback });
     // A press during startup waits for it instead of being dropped.
     if (this.state === 'loading' && this.readying) await this.readying.catch(() => {});
     if (this.closed || this.paused) {
@@ -16,7 +16,9 @@ class DictationCapture {
       this.rejectPress(
         this.state === 'transcribing'
           ? 'Still transcribing the previous dictation. Try again in a moment.'
-          : 'Confab is busy. Try again in a moment.'
+          : this.state === 'refining'
+            ? 'Still refining the previous prompt. Try again in a moment.'
+            : 'Confab is busy. Try again in a moment.'
       );
       return;
     }
@@ -28,6 +30,7 @@ class DictationCapture {
       peak: 0,
       sumSquares: 0,
       talkback,
+      prompt,
       pressedAt: Date.now()
     });
     this.state = 'recording';
@@ -87,14 +90,15 @@ class DictationCapture {
     this.refreshBadge();
     await Promise.resolve(this.audio.stop()).catch(() => {});
     await this.input.request('capture-reset');
-    this.engine.end(capture.id);
-    void Promise.resolve()
-      .then(() => (limit ? this.audio.limitCue() : this.audio.cue(false)))
-      .catch(() => this.failure('Recording stopped, but the speaker cue failed. Check your speakers.'));
     capture.deadline = setTimeout(
       () => this.failCapture(Error('Transcription timed out.')),
       this.lazy ? 180000 : 90000
     );
+    capture.deadline.unref?.();
+    this.engine.end(capture.id);
+    void Promise.resolve()
+      .then(() => (limit ? this.audio.limitCue() : this.audio.cue(false)))
+      .catch(() => this.failure('Recording stopped, but the speaker cue failed. Check your speakers.'));
   }
   receive(capture, event) {
     if (this.capture !== capture || this.closed) return;
@@ -106,7 +110,7 @@ class DictationCapture {
   async finish(capture) {
     clearTimeout(capture.deadline);
     clearTimeout(capture.limit);
-    const text = capture.parts.join(' ');
+    let text = capture.parts.join(' ');
     this.metrics.transcripts++;
     this.lastCapture = {
       samples: capture.samples,
@@ -122,13 +126,52 @@ class DictationCapture {
       if (this.readAloud) this.engine.prewarm?.('tts');
     }
     if (text) {
+      let multiline = false,
+        promptWarnings = [];
+      if (capture.prompt) {
+        if (typeof this.refinePrompt === 'function') {
+          this.state = 'refining';
+          capture.refineAbort = new AbortController();
+          this.refreshBadge();
+          try {
+            const refined = await this.refinePrompt(text, {
+              signal: capture.refineAbort.signal
+            });
+            if (this.closed || this.capture !== capture) return;
+            if (refined?.discard) {
+              this.capture = null;
+              this.state = 'ready';
+              this.refreshBadge();
+              this.notify.info?.('Nothing pasted — dictation sounded like fillers or "never mind".');
+              return;
+            }
+            if (refined?.ok && typeof refined.text === 'string' && refined.text.trim()) {
+              text = refined.text.trim();
+              multiline = true;
+              this.metrics.promptsRefined++;
+              if (Array.isArray(refined.warnings) && refined.warnings.length) promptWarnings = refined.warnings;
+            } else if (!refined?.cancelled) {
+              this.failure('Prompt refinement failed (' + (refined?.error || 'unknown error') + '). Pasting raw dictation.');
+            }
+          } catch (error) {
+            if (this.closed || this.capture !== capture) return;
+            this.failure('Prompt refinement failed (' + (error?.message || 'unknown error') + '). Pasting raw dictation.');
+          } finally {
+            capture.refineAbort = null;
+          }
+        } else {
+          this.failure('Prompt mode is not configured. Open tray → Prompt mode… Pasting raw dictation.');
+        }
+      }
       this.pendingDraft = text;
       try {
         this.saveDraft(text);
       } catch {}
       await delay(Math.max(0, 800 - (Date.now() - this.endedAt)));
       if (this.closed || this.capture !== capture) return;
-      const result = await this.input.insert(text, this.autoSend);
+      const result = multiline
+        ? await this.input.insert(text, this.autoSend, { multiline: true })
+        : await this.input.insert(text, this.autoSend);
       this.lastInsertion = result;
       // Why a dictation was not pasted (codes only): the refusal, the check that failed, and whether the box was
       // confirmed when recording started. Kept until the next refusal, so a later successful paste does not hide it.
@@ -151,6 +194,7 @@ class DictationCapture {
         this.capture = null;
         this.state = 'ready';
         this.flashBadge('pasted', 1500);
+        if (promptWarnings.length) this.notify.info?.('Prompt pasted — ' + promptWarnings.join(' '));
         if (result.clipboardRestored === false)
           this.failure('Text was inserted, but the previous clipboard could not be restored. Check your clipboard.');
       } else
@@ -194,7 +238,12 @@ class DictationCapture {
         await delay(100);
       }
     }
-    if (this.capture && !this.capture.voice && !this.capture.camera && this.state === 'transcribing') {
+    if (
+      this.capture &&
+      !this.capture.voice &&
+      !this.capture.camera &&
+      (this.state === 'transcribing' || this.state === 'refining')
+    ) {
       this.capture = null;
       this.state = 'ready';
     }
@@ -214,6 +263,7 @@ class DictationCapture {
     this.capture = null;
     clearTimeout(capture?.limit);
     clearTimeout(capture?.deadline);
+    capture?.refineAbort?.abort();
     if (capture?.camera) {
       this.clearCameraTimers(capture);
       this.discardCameraFifo(capture);
@@ -244,6 +294,7 @@ class DictationCapture {
     this.capture = null;
     clearTimeout(capture?.limit);
     clearTimeout(capture?.deadline);
+    capture?.refineAbort?.abort();
     if (capture?.camera) {
       this.clearCameraTimers(capture);
       this.discardCameraFifo(capture);

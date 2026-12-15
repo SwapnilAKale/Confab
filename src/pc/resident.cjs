@@ -25,6 +25,8 @@ const {
 } = require('./resident-process.cjs');
 const { createReplyRouter } = require('./resident-replies.cjs');
 const ttsSettings = require('../tts-settings.cjs');
+const promptSettings = require('../prompt-settings.cjs');
+const { refinePrompt } = require('./prompt-refiner.cjs');
 const VERSION = require('../../package.json').version;
 const MODE_ACTIONS = { 'mode:talkback': 'talkback', 'mode:off': 'off' };
 async function run(
@@ -149,6 +151,7 @@ async function run(
       readMode: gate.mode,
       readAloud: gate.mode !== 'off',
       tts: settings.tts,
+      prompt: settings.prompt,
       badge: settings.badge,
       cameraMode: settings.cameraMode,
       cameraPreview: settings.cameraPreview,
@@ -222,9 +225,31 @@ async function run(
           tray.update(state());
         }
       };
+      const syncPrompt = () => {
+        if (closing) return;
+        const next = profileApi.settings(profile).prompt;
+        if (JSON.stringify(next) !== JSON.stringify(settings.prompt)) {
+          const toggled = next.enabled !== settings.prompt.enabled;
+          settings.prompt = next;
+          if (toggled)
+            try {
+              input.updateHotkeys?.(settings.hotkeys, { prompt: settings.prompt.enabled });
+            } catch (error) {
+              controller.failure(error.message || 'Could not update Prompt mode shortcut.');
+            }
+          tray.update(state());
+        }
+      };
       dialog(root, action, {
         profile,
-        onExit: action === 'vocabulary' ? syncVocabulary : action === 'voice' ? syncTts : undefined
+        onExit:
+          action === 'vocabulary'
+            ? syncVocabulary
+            : action === 'voice'
+              ? syncTts
+              : action === 'prompt'
+                ? syncPrompt
+                : undefined
       });
       return;
     }
@@ -370,6 +395,7 @@ async function run(
       : new (require('../input/windows-text.cjs').WindowsTextInput)({
           restoreClipboard: true,
           talkback: true,
+          prompt: settings.prompt.enabled,
           partial: true,
           immediate: true,
           hotkeys: settings.hotkeys,
@@ -411,6 +437,21 @@ async function run(
       speakerMode: settings.speakerMode === true,
       onTalkback: text => gate.dictated(text),
       onDisarm: () => gate.disarm(),
+      refinePrompt: async (text, { signal, onStage } = {}) => {
+        const snap = settings.prompt;
+        try {
+          const res = await refinePrompt(text, {
+            settings: snap,
+            apiKey: promptSettings.readApiKey(profile, snap.provider),
+            vocabulary: settings.vocabulary,
+            signal,
+            onStage
+          });
+          return { ...res, provider: snap.provider, model: snap.model };
+        } catch (error) {
+          return { ok: false, error: error?.message || 'unknown error', provider: snap.provider, model: snap.model };
+        }
+      },
       saveDraft: text => {
         fs.mkdirSync(draftDir, { recursive: true });
         const name = require('node:crypto').createHash('sha256').update(text).digest('hex');

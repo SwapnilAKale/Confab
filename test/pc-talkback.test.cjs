@@ -135,11 +135,11 @@ test('modes: talk-back only gates, off speaks none, and there is no speak-everyt
 test('resident key set: dictate 8, talk-back 7, voice mode 6, Cancel/Resume 0; the bridge keeps its three keys', () => {
   assert.deepEqual(Object.keys(parseHotkeys()), ['arm', 'capture', 'disarm'], 'the base key set has three keys');
   const keys = parseHotkeys({}, { talkback: true });
-  assert.deepEqual(Object.keys(keys), ['arm', 'capture', 'disarm', 'talkback', 'voice']);
+  assert.deepEqual(Object.keys(keys), ['arm', 'capture', 'disarm', 'talkback', 'voice', 'prompt']);
   assert.deepEqual(
     Object.values(keys).map(k => k.label),
-    [null, 'Ctrl+Shift+8', 'Ctrl+Shift+0', 'Ctrl+Shift+7', 'Ctrl+Shift+6'],
-    'resident: arm off by default, Cancel/Resume Ctrl+Shift+0, voice mode Ctrl+Shift+6'
+    [null, 'Ctrl+Shift+8', 'Ctrl+Shift+0', 'Ctrl+Shift+7', 'Ctrl+Shift+6', null],
+    'resident: arm and prompt off by default, Cancel/Resume Ctrl+Shift+0, voice mode Ctrl+Shift+6'
   );
   assert.equal(
     parseHotkeys({ disarm: 'off' }, { talkback: true }).disarm.off,

@@ -246,14 +246,22 @@ test('package-release builds Confab-vX.Y.Z.zip and latest.json with sha256/size 
     size: zipBytes.length
   });
 
-  // Every file/dir setup.ps1 copies must be in the release package list.
+  // Every file/dir setup.ps1 copies must be in the release package list, and dev-script exclusions stay in sync.
   const setupPs1 = fs.readFileSync(path.join(ROOT, 'scripts', 'setup.ps1'), 'utf8');
   const dirsMatch = /\$dirs\s*=\s*@\(([^)]+)\)/.exec(setupPs1);
   const filesMatch = /\$files\s*=\s*@\(([^)]+)\)/.exec(setupPs1);
+  const exclMatch = /\$excludedScripts\s*=\s*@\(([^)]+)\)/.exec(setupPs1);
   const parseList = m => [...m[1].matchAll(/'([^']+)'/g)].map(x => x[1].replace(/\\/g, '/'));
   for (const d of parseList(dirsMatch)) assert.ok(packager.RELEASE_DIRS.includes(d), 'release includes setup dir ' + d);
   for (const f of parseList(filesMatch))
     assert.ok(packager.RELEASE_FILES.includes(f), 'release includes setup file ' + f);
+  assert.deepEqual(
+    parseList(exclMatch)
+      .map(name => 'scripts/' + name)
+      .sort(),
+    [...packager.EXCLUDED_PATHS].sort(),
+    'setup.ps1 and package-release.cjs exclude the same dev-only scripts'
+  );
 
   // Unpack the zip and check key files, line endings, and exclusions.
   if (process.platform === 'win32') {
@@ -265,7 +273,16 @@ test('package-release builds Confab-vX.Y.Z.zip and latest.json with sha256/size 
     assert.ok(fs.existsSync(path.join(unpacked, 'LICENSE')));
     assert.ok(fs.existsSync(path.join(unpacked, 'src', 'pc', 'update-check.cjs')));
     assert.ok(fs.existsSync(path.join(unpacked, 'scripts', 'update.ps1')));
+    assert.ok(fs.existsSync(path.join(unpacked, 'scripts', 'prompt.cjs')));
     assert.equal(fs.existsSync(path.join(unpacked, 'test')), false, 'tests are excluded from release archive');
+    assert.equal(
+      fs.existsSync(path.join(unpacked, 'src', 'adapters', 'claude-code', 'test')),
+      false,
+      'nested adapter tests are excluded from release archive'
+    );
+    for (const rel of packager.EXCLUDED_PATHS) {
+      assert.equal(fs.existsSync(path.join(unpacked, rel)), false, rel + ' is excluded from release archive');
+    }
     assert.equal(fs.existsSync(path.join(unpacked, 'node_modules')), false, 'node_modules is excluded');
     const setupCmd = fs.readFileSync(path.join(unpacked, 'setup.cmd'), 'utf8');
     assert.ok(setupCmd.includes('\r\n'), 'setup.cmd keeps Windows CRLF line endings');

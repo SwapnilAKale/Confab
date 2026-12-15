@@ -2,24 +2,26 @@
 // Any change to a shortcut here or in its handlers must update the Hotkeys table at the top of
 // docs/DEVELOPER_GUIDE.md.
 const DEFAULT_HOTKEYS = Object.freeze({ arm: 'Ctrl+Shift+9', capture: 'Ctrl+Shift+8', disarm: 'Ctrl+Shift+0' });
-// Resident key set: a fourth action, talk-back, and a fifth, voice mode, registered after the other three so
-// their hotkey ids stay 1-3 (talk-back 4, voice 5). The keys sit together: voice mode 6, talk-back 7,
-// dictate 8, Cancel / Resume 0. Set "hotkeys": {"disarm": "off"} in settings.json to disable it.
+// Resident key set: talk-back (id 4), voice mode (id 5), and optional prompt mode (id 6) sit after the
+// base three so ids 1-3 never shift. The active default keys sit together: voice mode 6, talk-back 7,
+// dictate 8, Cancel / Resume 0. Arm and Prompt mode are off by default; enabling Prompt mode in the tray
+// turns on Ctrl+Shift+9 (or Ctrl+Shift+5 if arm already uses Ctrl+Shift+9). Set "disarm": "off" to disable 0.
 const DEFAULT_TALKBACK = 'Ctrl+Shift+7',
   DEFAULT_VOICE = 'Ctrl+Shift+6',
-  RESIDENT_DISARM = 'Ctrl+Shift+0';
-// The arm action is off by default; "hotkeys": {"arm": "Ctrl+Shift+9"} in settings.json turns it on.
-// "off" keeps the action's position (hotkey ids are positional) but registers nothing. Voice mode and Disarm can be
-// "off" too.
-const RESIDENT_ARM = 'off';
-function parseHotkeys(overrides = {}, { talkback = false } = {}) {
+  DEFAULT_PROMPT = 'Ctrl+Shift+9',
+  RESIDENT_DISARM = 'Ctrl+Shift+0',
+  RESIDENT_ARM = 'off',
+  RESIDENT_PROMPT = 'off';
+function parseHotkeys(overrides = {}, { talkback = false, prompt = false } = {}) {
+  const promptDefault = prompt ? (overrides?.arm === DEFAULT_PROMPT ? 'Ctrl+Shift+5' : DEFAULT_PROMPT) : RESIDENT_PROMPT;
   const defaults = talkback
     ? {
         ...DEFAULT_HOTKEYS,
         arm: RESIDENT_ARM,
         disarm: RESIDENT_DISARM,
         talkback: DEFAULT_TALKBACK,
-        voice: DEFAULT_VOICE
+        voice: DEFAULT_VOICE,
+        prompt: promptDefault
       }
     : DEFAULT_HOTKEYS;
   if (
@@ -38,7 +40,7 @@ function parseHotkeys(overrides = {}, { talkback = false } = {}) {
   const result = {};
   for (const action of Object.keys(defaults)) {
     const value = overrides[action] ?? defaults[action];
-    if (value === 'off' && (action === 'arm' || action === 'voice' || action === 'disarm')) {
+    if (value === 'off' && (action === 'arm' || action === 'voice' || action === 'disarm' || action === 'prompt')) {
       result[action] = { label: null, off: true, vk: 0, modifiers: 0 };
       continue;
     }
@@ -53,4 +55,13 @@ function parseHotkeys(overrides = {}, { talkback = false } = {}) {
     throw Error('Choose a different shortcut for each dictation action.');
   return result;
 }
-module.exports = { DEFAULT_HOTKEYS, DEFAULT_TALKBACK, DEFAULT_VOICE, RESIDENT_DISARM, RESIDENT_ARM, parseHotkeys };
+module.exports = {
+  DEFAULT_HOTKEYS,
+  DEFAULT_TALKBACK,
+  DEFAULT_VOICE,
+  DEFAULT_PROMPT,
+  RESIDENT_DISARM,
+  RESIDENT_ARM,
+  RESIDENT_PROMPT,
+  parseHotkeys
+};

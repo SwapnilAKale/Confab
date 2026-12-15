@@ -159,10 +159,16 @@ test(
     };
     let manifestBody = JSON.stringify({ version: '9.9.9', url: releaseUrl, sha256: releaseSha }),
       installExit = null,
-      vocabExit = null;
+      vocabExit = null,
+      promptExit = null;
     state.installs = [];
     state.restarts = [];
     state.messages = [];
+    state.hotkeyUpdates = [];
+    input.updateHotkeys = (overrides, opts) => {
+      state.hotkeyUpdates.push({ overrides, opts });
+      return true;
+    };
     const app = await run(process.cwd(), {
       profile,
       createTray: () => tray,
@@ -173,6 +179,7 @@ test(
       dialog: (root, mode, opts) => {
         state.dialogs.push(mode);
         if (mode === 'vocabulary') vocabExit = opts?.onExit;
+        if (mode === 'prompt') promptExit = opts?.onExit;
       },
       openUrl: url => state.urls.push(url),
       installUpdate: (root, info, { onExit }) => {
@@ -237,12 +244,22 @@ test(
     assert.equal(state.paused, true);
     await app.control('pause');
     assert.equal(state.paused, false);
-    for (const action of ['vocabulary', 'agents', 'diagnose', 'uninstall', 'voice']) await app.control(action);
+    for (const action of ['vocabulary', 'agents', 'diagnose', 'uninstall', 'voice', 'prompt']) await app.control(action);
     assert.deepEqual(
       state.dialogs,
-      ['vocabulary', 'agents', 'diagnose', 'uninstall', 'voice'],
+      ['vocabulary', 'agents', 'diagnose', 'uninstall', 'voice', 'prompt'],
       'tray items open their windows'
     );
+    assert.equal(app.state().prompt.enabled, false, 'prompt mode is off by default');
+    require('../scripts/prompt.cjs').savePromptConfig(
+      { enabled: true, provider: 'anthropic', model: 'claude-sonnet-4-5', apiKey: 'sk-ant-test-123456' },
+      profile
+    );
+    promptExit();
+    assert.equal(app.state().prompt.enabled, true);
+    assert.equal(app.state().prompt.provider, 'anthropic');
+    assert.equal(state.hotkeyUpdates.length, 1, 'enabling prompt mode updates hotkeys live');
+    assert.equal(state.hotkeyUpdates[0].opts.prompt, true);
     const voiceApi = require('../scripts/voice.cjs');
     const previewRes = await voiceApi.previewVoice({ voice: 'cori', speed: 1.25 }, profile);
     assert.equal(previewRes.ok, true);

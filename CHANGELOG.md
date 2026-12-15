@@ -2,6 +2,19 @@
 
 What changed in each version of Confab, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the dates of each release's commit.
 
+## [1.3.0] - 2026-12-16
+
+### Added
+
+- **Prompt Engineering Mode (opt-in, off by default; `Ctrl+Shift+9`):** Speak naturally, apply custom vocabulary fixes, and rewrite your dictated thoughts into a clean prompt before pasting using your own API key (BYOK) with **Google Gemini**, **OpenAI**, or **Anthropic Claude**. Nothing leaves your PC unless you enable Prompt mode and add an API key.
+- **Prompt mode tray window (`Prompt mode…`):** Connect with your API key, automatically save validated keys on Connect or Test, see filled password dots when a key is loaded, choose from a filtered best-first model dropdown tagged with `[Recommended]`, `[Frontier]`, `[Fast]`, and `[Not recommended]`, and get 4-tier color guidance naming the best model available on your key.
+- **Persistent API key storage & clean uninstall:** API keys are stored separately from `settings.json` in `prompt-auth.json` (atomic writes) and backed up in Windows Credential Manager (`Confab:prompt:*`) so they survive updates and re-running `setup.cmd`; `uninstall.ps1` removes all `Confab:prompt:*` entries from Windows Credential Manager when Confab is uninstalled.
+- **Multiline & markdown paste verification:** Rich-text chat boxes that normalize blank lines or auto-format markdown bullets/inline code still verify cleanly after pasting Prompt mode output.
+
+### Changed
+
+- Release archives (`scripts/package-release.cjs`) and user installs (`scripts/setup.ps1`) now exclude dev/benchmark/release helper scripts and nested `test/` folders so only runtime files are shipped to users.
+
 ## [1.2.1] - 2026-12-15
 
 ### Changed

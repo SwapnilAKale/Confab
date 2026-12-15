@@ -24,7 +24,19 @@ const RELEASE_FILES = [
   'assets/app.ico',
   'assets/english-words.txt.gz'
 ];
-const EXCLUDED_NAMES = new Set(['__pycache__']);
+const EXCLUDED_NAMES = new Set(['__pycache__', 'test']);
+// Developer, benchmark, and build-only scripts: kept in the repo for CI/contributors, never shipped to user PCs.
+// Kept in sync with $excludedScripts in scripts/setup.ps1.
+const EXCLUDED_PATHS = new Set([
+  'scripts/benchmark.cjs',
+  'scripts/check-model-updates.cjs',
+  'scripts/compare-normalizer.cjs',
+  'scripts/diagnose-echo.cjs',
+  'scripts/make-icon.ps1',
+  'scripts/package-release.cjs',
+  'scripts/record-test-voice.cjs',
+  'scripts/run-tests.cjs'
+]);
 
 function repoSlug(pkg) {
   const raw = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url || pkg.homepage || '';
@@ -36,8 +48,8 @@ function repoSlug(pkg) {
 function walkDir(root, rel, out) {
   const dir = path.join(root, rel);
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (EXCLUDED_NAMES.has(entry.name) || entry.name.endsWith('.pyc')) continue;
     const child = rel + '/' + entry.name;
+    if (EXCLUDED_NAMES.has(entry.name) || entry.name.endsWith('.pyc') || EXCLUDED_PATHS.has(child)) continue;
     if (entry.isDirectory()) walkDir(root, child, out);
     else if (entry.isFile()) out.push(child);
   }
@@ -173,4 +185,14 @@ if (require.main === module) {
   );
 }
 
-module.exports = { RELEASE_DIRS, RELEASE_FILES, repoSlug, buildManifest, collectFiles, verifyNotices, pack };
+module.exports = {
+  RELEASE_DIRS,
+  RELEASE_FILES,
+  EXCLUDED_NAMES,
+  EXCLUDED_PATHS,
+  repoSlug,
+  buildManifest,
+  collectFiles,
+  verifyNotices,
+  pack
+};

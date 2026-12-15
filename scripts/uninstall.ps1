@@ -1,5 +1,6 @@
 # Removes Confab for the current Windows user: every agent connection (each agent's file restored), the background
-# service, login startup, the Start menu entry, the Settings > Apps entry, the runtime, the app and the profile.
+# service, login startup, the Start menu entry, the Settings > Apps entry, saved Prompt mode API keys in Windows
+# Credential Manager, the runtime, the app and the profile.
 #   -Gui                          windows instead of a console: tray menu and Settings > Apps (asks in a window)
 #   -KeepModels | -DeleteModels   keep or delete the downloaded speech models (otherwise it asks)
 #
@@ -9,7 +10,7 @@
 #   3. Remove login startup and the Start menu entry, so nothing starts it again; mark the installation 'uninstalling'.
 #   4. Stop Confab.
 #   5. Move every folder aside (this fails, before anything is deleted, if a file is in use), then delete them.
-#   6. Only then remove the Settings > Apps entry, and last the uninstaller's own folder.
+#   6. Only then remove saved API keys from Windows Credential Manager, the Settings > Apps entry, and last the uninstaller's own folder.
 # Every step can be repeated: running uninstall again finishes one that stopped.
 param([switch]$KeepModels, [switch]$DeleteModels, [switch]$Gui)
 $ErrorActionPreference = 'Continue'
@@ -35,6 +36,85 @@ $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Confab.lnk'
 $log = New-Object System.Collections.Generic.List[string]
 function Say($text) { $log.Add($text); if (-not $Gui) { Write-Host $text } }
 if ($Gui) { Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [System.Windows.Forms.Application]::EnableVisualStyles() }
+
+# Removes any Prompt mode API keys backed up in Windows Credential Manager (Confab:prompt:*).
+# Runs without Node.js so it still works after the runtime is deleted or during leftover cleanup.
+function Remove-SavedPromptKeys {
+    try {
+        if (-not ('ConfabCredCleanup' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class ConfabCredCleanup {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct CREDENTIAL {
+        public uint Flags;
+        public uint Type;
+        public string TargetName;
+        public string Comment;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
+        public uint CredentialBlobSize;
+        public IntPtr CredentialBlob;
+        public uint Persist;
+        public uint AttributeCount;
+        public IntPtr Attributes;
+        public string TargetAlias;
+        public string UserName;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CredEnumerateW(string filter, uint flags, out uint count, out IntPtr credentials);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CredDeleteW(string target, uint type, uint flags);
+
+    [DllImport("advapi32.dll", SetLastError = false)]
+    private static extern void CredFree(IntPtr buffer);
+
+    public static int DeletePromptKeys() {
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "Confab:prompt:gemini",
+            "Confab:prompt:openai",
+            "Confab:prompt:anthropic"
+        };
+        uint count;
+        IntPtr ptr;
+        if (CredEnumerateW("Confab:prompt:*", 0, out count, out ptr) && ptr != IntPtr.Zero) {
+            try {
+                for (int i = 0; i < count; i++) {
+                    IntPtr credPtr = Marshal.ReadIntPtr(ptr, i * IntPtr.Size);
+                    if (credPtr == IntPtr.Zero) continue;
+                    CREDENTIAL cred = (CREDENTIAL)Marshal.PtrToStructure(credPtr, typeof(CREDENTIAL));
+                    if (cred.Type == 1 && !string.IsNullOrEmpty(cred.TargetName)) targets.Add(cred.TargetName);
+                }
+            } finally {
+                CredFree(ptr);
+            }
+        }
+        int removed = 0;
+        foreach (string target in targets) {
+            if (CredDeleteW(target, 1, 0)) removed++;
+        }
+        return removed;
+    }
+}
+'@
+        }
+        return [ConfabCredCleanup]::DeletePromptKeys()
+    } catch {
+        $removed = 0
+        $cmdkey = Join-Path $env:SystemRoot 'System32\cmdkey.exe'
+        if (Test-Path -LiteralPath $cmdkey) {
+            foreach ($p in @('gemini', 'openai', 'anthropic')) {
+                & $cmdkey ('/delete:Confab:prompt:' + $p) 2>&1 | Out-Null
+                if ($LASTEXITCODE -eq 0) { $removed++ }
+            }
+        }
+        return $removed
+    }
+}
 
 # --- Windows -------------------------------------------------------------------------------------------------------
 # The progress window runs in its own process, so it keeps moving while this one works and outlives the service, which
@@ -104,8 +184,8 @@ function Show-Confirmation {
     $form.Add_Load({ $this.WindowState = 'Minimized' })
     $form.Add_Shown({ $this.WindowState = 'Normal'; $this.Activate(); $this.TopMost = $false })
     $text = New-Object System.Windows.Forms.Label
-    $text.Text = "This removes Confab from this PC for your account:`r`n  - the background service, its login startup and Start menu entry`r`n  - the hook in every connected agent (each agent's settings are restored)`r`n  - the app, its Node.js runtime, your Confab settings and logs"
-    $text.Location = New-Object System.Drawing.Point(16, 14); $text.Size = New-Object System.Drawing.Size(490, 90)
+    $text.Text = "This removes Confab from this PC for your account:`r`n  - the background service, its login startup and Start menu entry`r`n  - the hook in every connected agent (each agent's settings are restored)`r`n  - the app, its Node.js runtime, your Confab settings, saved API keys and logs"
+    $text.Location = New-Object System.Drawing.Point(16, 14); $text.Size = New-Object System.Drawing.Size(490, 96)
     $models = New-Object System.Windows.Forms.CheckBox
     $models.Text = 'Also delete the downloaded speech models (about 1 GB). Untick to keep them for a later install.'
     $models.Checked = $true; $models.Location = New-Object System.Drawing.Point(18, 112); $models.Size = New-Object System.Drawing.Size(488, 44)
@@ -133,11 +213,12 @@ if (-not (Enter-SetupLock)) { Show-Message 'Confab setup or uninstall is already
 
 # Nothing installed: only remove entries a damaged installation may have left.
 if (-not (Test-Path -LiteralPath $base)) {
-    $leftovers = (Test-Path -LiteralPath $appsKey) -or [bool](Get-ItemProperty -LiteralPath $runKey -ErrorAction SilentlyContinue).Confab -or (Test-Path -LiteralPath $shortcut)
+    $removedKeys = Remove-SavedPromptKeys
+    $leftovers = (Test-Path -LiteralPath $appsKey) -or [bool](Get-ItemProperty -LiteralPath $runKey -ErrorAction SilentlyContinue).Confab -or (Test-Path -LiteralPath $shortcut) -or ($removedKeys -gt 0)
     Remove-ItemProperty -LiteralPath $runKey -Name 'Confab' -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $appsKey -Recurse -Force -ErrorAction SilentlyContinue
-    if ($leftovers) { Show-Message 'Confab was not installed any more. Its leftover startup and Settings > Apps entries were removed.' } else { Show-Message 'Confab is not installed.' }
+    if ($leftovers) { Show-Message 'Confab was not installed any more. Its leftover startup, Settings > Apps and saved API key entries were removed.' } else { Show-Message 'Confab is not installed.' }
     exit 0
 }
 
@@ -241,8 +322,10 @@ if ($left.Count) { Stop-Uninstall ('some files could not be deleted (' + $left[0
 if ($KeepModels) { Say ('Files: removed. The speech models were kept in ' + (Join-Path $app 'assets') + '; setup will reuse them, or delete ' + $base + ' to remove them.') }
 else { Say ('Files: ' + $base + ' deleted, including the speech models.') }
 
-# --- 6. Settings > Apps entry, then the uninstaller itself ------------------------------------------------------------
+# --- 6. Saved API keys, Settings > Apps entry, then the uninstaller itself --------------------------------------------
 Step 'Finishing...'
+$removedKeys = Remove-SavedPromptKeys
+if ($removedKeys -gt 0) { Say 'Saved API keys: removed from Windows Credential Manager.' }
 Remove-Item -LiteralPath $appsKey -Recurse -Force -ErrorAction SilentlyContinue
 Say 'Settings > Apps: entry removed.'
 # PowerShell has read this whole script, so its folder can go too.

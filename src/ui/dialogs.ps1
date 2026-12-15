@@ -1,13 +1,13 @@
-# Confab tray windows: Connect agents, Diagnose, Custom words, Voice and Uninstall. Started by the tray (src/pc/resident.cjs)
+# Confab tray windows: Connect agents, Diagnose, Custom words, Voice, Prompt mode and Uninstall. Started by the tray (src/pc/resident.cjs)
 # with no console window. All work is done by the app's own scripts, run with Confab's Node.js runtime.
-param([ValidateSet('agents', 'diagnose', 'uninstall', 'vocabulary', 'voice')][string]$Mode = 'agents', [string]$Node, [string]$Root, [string]$Profile = '')
+param([ValidateSet('agents', 'diagnose', 'uninstall', 'vocabulary', 'voice', 'prompt')][string]$Mode = 'agents', [string]$Node, [string]$Root, [string]$Profile = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $font = New-Object System.Drawing.Font('Segoe UI', 9.5)
 $bold = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
 
-# Runs one of the app's scripts without freezing the WinForms UI thread (prevents Windows "Not Responding").
+# Runs one of the app's scripts without freezing the WinForms UI thread (prevents Windows "Not Responding" during long local LLM loads/rewrites).
 $script:activeChildProc = $null
 function Invoke-App([string[]]$arguments, [scriptblock]$onTick = $null) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
@@ -591,6 +591,474 @@ function Show-Voice {
     [void]$form.ShowDialog()
 }
 
+# --- Prompt mode ---------------------------------------------------------------------------------------------------
+function Show-Prompt {
+    $form = New-Form 'Confab - Prompt mode' 660 592
+    $intro = New-Object System.Windows.Forms.Label
+    $intro.Text = 'Optional: press Ctrl+Shift+9 to speak freely, fix dictation mistakes, and rewrite your thoughts into a clean prompt before pasting. Off by default - nothing leaves your PC unless you enable this and add your own API key.'
+    $intro.Location = New-Object System.Drawing.Point(16, 12); $intro.Size = New-Object System.Drawing.Size(628, 38)
+    $form.Controls.Add($intro)
+
+    $chkEnabled = New-Object System.Windows.Forms.CheckBox
+    $chkEnabled.Text = 'Enable Prompt Engineering Mode (Ctrl+Shift+9)'; $chkEnabled.Font = $bold
+    $chkEnabled.Location = New-Object System.Drawing.Point(16, 56); $chkEnabled.Size = New-Object System.Drawing.Size(600, 24)
+    $form.Controls.Add($chkEnabled)
+
+    $lblProv = New-Object System.Windows.Forms.Label
+    $lblProv.Text = 'Provider:'; $lblProv.Font = $bold
+    $lblProv.Location = New-Object System.Drawing.Point(16, 92); $lblProv.Size = New-Object System.Drawing.Size(110, 22)
+    $form.Controls.Add($lblProv)
+
+    $cboProvider = New-Object System.Windows.Forms.ComboBox
+    $cboProvider.DropDownStyle = 'DropDownList'
+    $cboProvider.Location = New-Object System.Drawing.Point(132, 88); $cboProvider.Size = New-Object System.Drawing.Size(506, 26)
+    $form.Controls.Add($cboProvider)
+
+    $lblKey = New-Object System.Windows.Forms.Label
+    $lblKey.Text = 'API key:'; $lblKey.Font = $bold
+    $lblKey.Location = New-Object System.Drawing.Point(16, 126); $lblKey.Size = New-Object System.Drawing.Size(110, 22)
+    $form.Controls.Add($lblKey)
+
+    $txtKey = New-Object System.Windows.Forms.TextBox
+    $txtKey.UseSystemPasswordChar = $true
+    $txtKey.Font = New-Object System.Drawing.Font('Consolas', 9.5)
+    $txtKey.Location = New-Object System.Drawing.Point(132, 122); $txtKey.Size = New-Object System.Drawing.Size(364, 24)
+    $form.Controls.Add($txtKey)
+
+    $chkClearKey = New-Object System.Windows.Forms.CheckBox
+    $chkClearKey.Text = 'Clear saved key'
+    $chkClearKey.Location = New-Object System.Drawing.Point(506, 124); $chkClearKey.Size = New-Object System.Drawing.Size(134, 22)
+    $form.Controls.Add($chkClearKey)
+
+    $lblKeyHint = New-Object System.Windows.Forms.Label
+    $lblKeyHint.ForeColor = [System.Drawing.Color]::DimGray
+    $lblKeyHint.Location = New-Object System.Drawing.Point(132, 150); $lblKeyHint.Size = New-Object System.Drawing.Size(506, 20)
+    $form.Controls.Add($lblKeyHint)
+
+    $lblModel = New-Object System.Windows.Forms.Label
+    $lblModel.Text = 'Model:'; $lblModel.Font = $bold
+    $lblModel.Location = New-Object System.Drawing.Point(16, 182); $lblModel.Size = New-Object System.Drawing.Size(110, 22)
+    $form.Controls.Add($lblModel)
+
+    $cboModel = New-Object System.Windows.Forms.ComboBox
+    $cboModel.DropDownStyle = 'DropDownList'
+    $cboModel.DropDownWidth = 440
+    $cboModel.Font = New-Object System.Drawing.Font('Consolas', 9.5)
+    $cboModel.Location = New-Object System.Drawing.Point(132, 178); $cboModel.Size = New-Object System.Drawing.Size(324, 26)
+    $form.Controls.Add($cboModel)
+
+    $btnLoadModels = New-Button 'Connect && load models' 464 176 174
+    $form.Controls.Add($btnLoadModels)
+
+    $lblModelHint = New-Object System.Windows.Forms.Label
+    $lblModelHint.ForeColor = [System.Drawing.Color]::DimGray
+    $lblModelHint.Location = New-Object System.Drawing.Point(132, 208); $lblModelHint.Size = New-Object System.Drawing.Size(506, 48)
+    $form.Controls.Add($lblModelHint)
+
+    $lblExtra = New-Object System.Windows.Forms.Label
+    $lblExtra.Text = 'Extra instructions (optional - e.g. preferred style, stack, or formatting):'; $lblExtra.Font = $bold
+    $lblExtra.Location = New-Object System.Drawing.Point(16, 262); $lblExtra.Size = New-Object System.Drawing.Size(622, 20)
+    $form.Controls.Add($lblExtra)
+
+    $txtExtra = New-Object System.Windows.Forms.TextBox
+    $txtExtra.Multiline = $true; $txtExtra.ScrollBars = 'Vertical'; $txtExtra.AcceptsReturn = $true
+    $txtExtra.Location = New-Object System.Drawing.Point(16, 286); $txtExtra.Size = New-Object System.Drawing.Size(622, 68)
+    $form.Controls.Add($txtExtra)
+
+    $lblTest = New-Object System.Windows.Forms.Label
+    $lblTest.Text = 'Prompt rewrite preview:'; $lblTest.Font = $bold
+    $lblTest.Location = New-Object System.Drawing.Point(16, 364); $lblTest.Size = New-Object System.Drawing.Size(622, 20)
+    $form.Controls.Add($lblTest)
+
+    $txtTestOut = New-Object System.Windows.Forms.TextBox
+    $txtTestOut.Multiline = $true; $txtTestOut.ReadOnly = $true; $txtTestOut.ScrollBars = 'Vertical'
+    $txtTestOut.BackColor = [System.Drawing.SystemColors]::ControlLightLight
+    $txtTestOut.Location = New-Object System.Drawing.Point(16, 388); $txtTestOut.Size = New-Object System.Drawing.Size(622, 94)
+    $form.Controls.Add($txtTestOut)
+
+    $status = New-Object System.Windows.Forms.Label
+    $status.Location = New-Object System.Drawing.Point(16, 490); $status.Size = New-Object System.Drawing.Size(622, 38)
+    $status.ForeColor = [System.Drawing.Color]::DimGray
+    $form.Controls.Add($status)
+
+    $btnTest = New-Button 'Test prompt' 16 538 126; $form.Controls.Add($btnTest)
+    $save = New-Button 'Save' 418 538 104; $form.Controls.Add($save)
+    $cancel = New-Button 'Cancel' 532 538 104; $cancel.DialogResult = 'Cancel'; $form.Controls.Add($cancel); $form.CancelButton = $cancel
+
+    $profileArgs = @(); if ($Profile) { $profileArgs = @('--profile', $Profile) }
+    $script:providers = @()
+    $script:hasKeyMap = @{}
+    $script:modelIds = @()
+    $script:modelHints = @{}
+    $script:savedModelHint = $null
+    $script:loadingPrompt = $true
+    $script:savedProvider = 'none'
+    $script:savedModel = ''
+    $script:loadedModelsFor = ''
+    $script:lastLoadedList = @()
+    $script:SAVED_KEY_SENTINEL = '__CONFAB_SAVED_KEY_PLACEHOLDER__'
+    $script:keyModified = $false
+    $script:settingKey = $false
+
+    $setKeyBox = {
+        param([string]$val, [bool]$modified)
+        $script:settingKey = $true
+        $txtKey.Text = $val
+        $script:keyModified = $modified
+        $script:settingKey = $false
+    }
+
+    $selectedProvider = {
+        $idx = $cboProvider.SelectedIndex
+        if ($idx -lt 0 -or $idx -ge $script:providers.Count) { return $null }
+        return $script:providers[$idx]
+    }
+
+    $selectedModel = {
+        $idx = $cboModel.SelectedIndex
+        if ($idx -lt 0 -or $idx -ge $script:modelIds.Count) { return '' }
+        return [string]$script:modelIds[$idx]
+    }
+
+    $populateModels = {
+        param([string[]]$models, [string]$preferModel)
+        $cboModel.Items.Clear()
+        $ids = New-Object System.Collections.Generic.List[string]
+        foreach ($m in $models) {
+            if ($m) {
+                $id = [string]$m
+                $ids.Add($id)
+                $label = $id
+                if ($script:modelHints.ContainsKey($id)) {
+                    $badge = [string]$script:modelHints[$id].badge
+                    if ($badge) { $label = $id + '  [' + $badge + ']' }
+                }
+                [void]$cboModel.Items.Add($label)
+            }
+        }
+        $script:modelIds = @($ids.ToArray())
+        if ($cboModel.Items.Count -gt 0) {
+            $pick = 0
+            if ($preferModel) {
+                for ($i = 0; $i -lt $script:modelIds.Count; $i++) {
+                    if ($script:modelIds[$i] -eq $preferModel) { $pick = $i; break }
+                }
+            }
+            $cboModel.SelectedIndex = $pick
+        }
+    }
+
+    $syncControls = {
+        $on = $chkEnabled.Checked
+        $p = & $selectedProvider
+        $hasModel = ($cboModel.Items.Count -gt 0 -and $cboModel.SelectedIndex -ge 0)
+        $curModel = & $selectedModel
+        $cboProvider.Enabled = $on
+        $txtExtra.Enabled = $on
+        $btnLoadModels.Enabled = $on -and ($null -ne $p)
+        $cboModel.Enabled = $on -and $hasModel
+        $btnTest.Enabled = $on -and ($null -ne $p) -and $hasModel
+        if ($null -ne $p) {
+            $hasSaved = ($script:hasKeyMap.ContainsKey([string]$p.id) -and $script:hasKeyMap[[string]$p.id])
+            $isLoaded = ($script:loadedModelsFor -eq [string]$p.id)
+            $btnLoadModels.Text = if ($isLoaded -or $hasModel) { 'Refresh models' } else { 'Connect && load models' }
+            $txtKey.Enabled = $on
+            $chkClearKey.Enabled = $on -and $hasSaved
+            if (-not $hasSaved) { $chkClearKey.Checked = $false }
+            if ($chkClearKey.Checked) {
+                $lblKeyHint.ForeColor = [System.Drawing.Color]::Firebrick
+                $lblKeyHint.Text = 'Saved API key will be removed when you click Save.'
+            } elseif ($hasSaved -and (-not $script:keyModified)) {
+                $lblKeyHint.ForeColor = [System.Drawing.Color]::ForestGreen
+                $lblKeyHint.Text = 'API key loaded and saved permanently. Type or paste to replace.'
+            } elseif ($script:keyModified -and $txtKey.Text.Trim()) {
+                $lblKeyHint.ForeColor = [System.Drawing.Color]::DimGray
+                $lblKeyHint.Text = 'New API key entered - saved automatically on Connect, Test, or Save.'
+            } else {
+                $lblKeyHint.ForeColor = [System.Drawing.Color]::DarkGoldenrod
+                $lblKeyHint.Text = 'No API key loaded for ' + [string]$p.label + '. Paste your key and click Connect & load models.'
+            }
+            if ($hasModel) {
+                $hintObj = $null
+                if ($curModel -and $script:modelHints.ContainsKey($curModel)) {
+                    $hintObj = $script:modelHints[$curModel]
+                } elseif (-not $isLoaded -and $curModel -eq $script:savedModel -and $null -ne $script:savedModelHint) {
+                    $hintObj = $script:savedModelHint
+                }
+                if ($null -ne $hintObj -and $hintObj.note) {
+                    $lblModelHint.Text = [string]$hintObj.note
+                    if ([string]$hintObj.level -eq 'best') { $lblModelHint.ForeColor = [System.Drawing.Color]::ForestGreen }
+                    elseif ([string]$hintObj.level -eq 'good') { $lblModelHint.ForeColor = [System.Drawing.Color]::FromArgb(20, 95, 165) }
+                    elseif ([string]$hintObj.level -eq 'warn') { $lblModelHint.ForeColor = [System.Drawing.Color]::DarkGoldenrod }
+                    else { $lblModelHint.ForeColor = [System.Drawing.Color]::DimGray }
+                } else {
+                    $lblModelHint.ForeColor = [System.Drawing.Color]::DimGray
+                    $lblModelHint.Text = if ($isLoaded) { ([string]$cboModel.Items.Count) + ' model(s) loaded. Recommended models are listed first.' } else { 'Using saved model. Click Refresh models to check available models.' }
+                }
+            } else {
+                $lblModelHint.ForeColor = [System.Drawing.Color]::DimGray
+                $lblModelHint.Text = 'Click "Connect & load models" to verify your API key and list available models.'
+            }
+        } else {
+            $btnLoadModels.Text = 'Connect && load models'
+            $txtKey.Enabled = $false; $chkClearKey.Enabled = $false
+            $lblKeyHint.Text = ''; $lblModelHint.Text = ''
+        }
+    }
+
+    $applyProviderDefaults = {
+        $p = & $selectedProvider
+        if ($null -eq $p) { return }
+        $script:loadedModelsFor = ''
+        $script:modelHints = @{}
+        $script:lastLoadedList = @()
+        if ([string]$p.id -eq $script:savedProvider -and $script:savedModel) {
+            & $populateModels @($script:savedModel) $script:savedModel
+        } else {
+            $script:modelIds = @()
+            $cboModel.Items.Clear()
+        }
+        $hasSaved = ($script:hasKeyMap.ContainsKey([string]$p.id) -and $script:hasKeyMap[[string]$p.id])
+        if ($hasSaved) { & $setKeyBox $script:SAVED_KEY_SENTINEL $false }
+        else { & $setKeyBox '' $false }
+        $chkClearKey.Checked = $false
+        $status.Text = ''
+        & $syncControls
+    }
+
+    $buildPayload = {
+        $p = & $selectedProvider
+        $provId = if ($null -ne $p) { [string]$p.id } else { 'none' }
+        $enteredKey = if ($script:keyModified -and $txtKey.Text.Trim() -ne $script:SAVED_KEY_SENTINEL) { $txtKey.Text.Trim() } else { '' }
+        return [ordered]@{
+            enabled = [bool]$chkEnabled.Checked
+            provider = $provId
+            model = (& $selectedModel)
+            extraInstructions = $txtExtra.Text.Trim()
+            apiKey = $enteredKey
+            clearApiKey = [bool]$chkClearKey.Checked
+        }
+    }
+
+    $raw = Invoke-App (@('scripts\prompt.cjs', 'get', '--json') + $profileArgs)
+    try {
+        $data = $raw | ConvertFrom-Json
+        if ($data.error) { throw $data.error }
+        $script:providers = @($data.providers)
+        if ($data.hasApiKeyByProvider) {
+            foreach ($prop in $data.hasApiKeyByProvider.PSObject.Properties) {
+                $script:hasKeyMap[[string]$prop.Name] = [bool]$prop.Value
+            }
+        }
+        foreach ($p in $script:providers) {
+            [void]$cboProvider.Items.Add([string]$p.label)
+        }
+        $script:savedProvider = [string]$data.prompt.provider
+        $script:savedModel = [string]$data.prompt.model
+        $script:savedModelHint = $data.savedModelHint
+        $chkEnabled.Checked = ($data.prompt.enabled -eq $true)
+        $txtExtra.Text = [string]$data.prompt.extraInstructions
+        $selIdx = -1
+        for ($i = 0; $i -lt $script:providers.Count; $i++) {
+            if ([string]$script:providers[$i].id -eq $script:savedProvider) { $selIdx = $i; break }
+        }
+        if ($selIdx -lt 0) {
+            for ($i = 0; $i -lt $script:providers.Count; $i++) {
+                $pidKey = [string]$script:providers[$i].id
+                if ($script:hasKeyMap.ContainsKey($pidKey) -and $script:hasKeyMap[$pidKey]) { $selIdx = $i; break }
+            }
+        }
+        if ($selIdx -lt 0) { $selIdx = 0 }
+        if ($cboProvider.Items.Count -gt 0) { $cboProvider.SelectedIndex = $selIdx }
+        $script:loadingPrompt = $false
+        & $applyProviderDefaults
+        $txtTestOut.Text = '1. Pick a provider and enter your API key. 2. Click "Connect & load models". 3. Pick a recommended model and click "Test prompt".'
+    } catch {
+        $script:loadingPrompt = $false
+        $status.ForeColor = [System.Drawing.Color]::Firebrick
+        $status.Text = 'Could not load Prompt mode settings: ' + $_.Exception.Message
+    }
+
+    $chkEnabled.Add_CheckedChanged($syncControls)
+    $cboProvider.Add_SelectedIndexChanged({
+        if (-not $script:loadingPrompt) { & $applyProviderDefaults }
+    })
+    $cboModel.Add_SelectedIndexChanged($syncControls)
+    $txtKey.Add_TextChanged({
+        if (-not $script:settingKey) {
+            $script:keyModified = $true
+            if ($chkClearKey.Checked -and $txtKey.Text.Trim()) { $chkClearKey.Checked = $false }
+            & $syncControls
+        }
+    })
+    $txtKey.Add_Enter({
+        if (-not $script:keyModified -and $txtKey.Text -eq $script:SAVED_KEY_SENTINEL) { $txtKey.SelectAll() }
+    })
+    $txtKey.Add_Click({
+        if (-not $script:keyModified -and $txtKey.Text -eq $script:SAVED_KEY_SENTINEL) { $txtKey.SelectAll() }
+    })
+    $chkClearKey.Add_CheckedChanged({
+        if ($script:loadingPrompt) { return }
+        $p = & $selectedProvider
+        if ($chkClearKey.Checked) {
+            & $setKeyBox '' $true
+        } elseif (-not $txtKey.Text.Trim() -and $null -ne $p -and $script:hasKeyMap.ContainsKey([string]$p.id) -and $script:hasKeyMap[[string]$p.id]) {
+            & $setKeyBox $script:SAVED_KEY_SENTINEL $false
+        }
+        & $syncControls
+    })
+
+    $btnLoadModels.Add_Click({
+        $p = & $selectedProvider
+        if ($null -eq $p) { return }
+        $wasLoaded = ($script:loadedModelsFor -eq [string]$p.id)
+        $prevList = @($script:lastLoadedList)
+        $status.ForeColor = [System.Drawing.Color]::DimGray
+        $status.Text = if ($wasLoaded) { 'Refreshing models from ' + [string]$p.label + '...' } else { 'Connecting to ' + [string]$p.label + ' and loading models...' }
+        $btnLoadModels.Enabled = $false; $btnTest.Enabled = $false; $save.Enabled = $false
+        [System.Windows.Forms.Application]::DoEvents()
+        $payload = & $buildPayload
+        $payload.enabled = $true
+        $payload.provider = [string]$p.id
+        $prefer = if (& $selectedModel) { & $selectedModel } elseif ([string]$p.id -eq $script:savedProvider -and $script:savedModel) { $script:savedModel } else { '' }
+        $tmp = Join-Path $env:TEMP ('confab-prompt-models-' + $PID + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.json')
+        try {
+            [IO.File]::WriteAllText($tmp, ($payload | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+            $resRaw = Invoke-App (@('scripts\prompt.cjs', 'models', '--file', $tmp, '--json') + $profileArgs)
+            $res = $resRaw | ConvertFrom-Json
+            if ($res.ok -eq $true -and $res.models -and @($res.models).Count -gt 0) {
+                $modelsArr = @($res.models | ForEach-Object { [string]$_ })
+                $script:modelHints = @{}
+                if ($res.modelHints) {
+                    foreach ($prop in $res.modelHints.PSObject.Properties) {
+                        $script:modelHints[[string]$prop.Name] = $prop.Value
+                    }
+                }
+                $newOnes = @()
+                if ($wasLoaded -and $prevList.Count -gt 0) {
+                    $newOnes = @($modelsArr | Where-Object { $prevList -notcontains $_ })
+                }
+                $script:loadedModelsFor = [string]$p.id
+                $script:lastLoadedList = $modelsArr
+                if ($res.keySaved -eq $true) {
+                    $script:hasKeyMap[[string]$p.id] = $true
+                    $chkClearKey.Checked = $false
+                    & $setKeyBox $script:SAVED_KEY_SENTINEL $false
+                }
+                $pickModel = if ($newOnes.Count -eq 1) { $newOnes[0] } else { $prefer }
+                & $populateModels $modelsArr $pickModel
+                $status.ForeColor = [System.Drawing.Color]::ForestGreen
+                $verb = if ($wasLoaded) { 'Refreshed ' } else { 'Connected to ' }
+                $extraNew = if ($newOnes.Count -gt 0) { ' (+' + ([string]$newOnes.Count) + ' new: ' + ($newOnes -join ', ') + ')' } else { '' }
+                $recNote = if ($res.recommendedModel) { ' Recommended: ' + [string]$res.recommendedModel + '.' } else { '' }
+                $status.Text = $verb + [string]$p.label + ' (' + ([string]$res.ms) + ' ms) - ' + ([string]$modelsArr.Count) + ' model(s)' + $extraNew + '.' + $recNote
+            } else {
+                $script:loadedModelsFor = ''
+                $script:modelIds = @()
+                $script:modelHints = @{}
+                $script:lastLoadedList = @()
+                $cboModel.Items.Clear()
+                $status.ForeColor = [System.Drawing.Color]::Firebrick
+                $status.Text = [string]$res.error
+            }
+        } catch {
+            $script:loadedModelsFor = ''
+            $script:modelIds = @()
+            $script:modelHints = @{}
+            $script:lastLoadedList = @()
+            $cboModel.Items.Clear()
+            $status.ForeColor = [System.Drawing.Color]::Firebrick
+            $status.Text = 'Connection failed: ' + $_.Exception.Message
+        } finally {
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+            $save.Enabled = $true
+            & $syncControls
+        }
+    })
+
+    $btnTest.Add_Click({
+        $p = & $selectedProvider
+        $m = & $selectedModel
+        if ($null -eq $p -or -not $m) {
+            $status.ForeColor = [System.Drawing.Color]::Firebrick
+            $status.Text = 'Click "Connect & load models" and select a model first.'
+            return
+        }
+        $btnLoadModels.Enabled = $false; $btnTest.Enabled = $false; $save.Enabled = $false
+        $payload = & $buildPayload
+        $payload.enabled = $true
+        $payload.provider = [string]$p.id
+        $tmp = Join-Path $env:TEMP ('confab-prompt-test-' + $PID + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.json')
+        try {
+            $status.ForeColor = [System.Drawing.Color]::DimGray
+            $status.Text = 'Testing ' + [string]$p.label + ' (' + $m + ')...'
+            $txtTestOut.Text = 'Sending sample dictation...'
+            [System.Windows.Forms.Application]::DoEvents()
+            [IO.File]::WriteAllText($tmp, ($payload | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+            $baseRewriteMsg = $status.Text
+            $resRaw = Invoke-App (@('scripts\prompt.cjs', 'test', '--file', $tmp, '--json') + $profileArgs) {
+                param($sec)
+                if ($sec -ge 1) { $status.Text = $baseRewriteMsg + ' ' + ([string]$sec) + 's' }
+            }
+            if ($form.IsDisposed) { return }
+            $res = $resRaw | ConvertFrom-Json
+            if ($res.ok -eq $true) {
+                if ($res.keySaved -eq $true) {
+                    $script:hasKeyMap[[string]$p.id] = $true
+                    $chkClearKey.Checked = $false
+                    & $setKeyBox $script:SAVED_KEY_SENTINEL $false
+                }
+                $genSec = [math]::Round(([double]$res.ms) / 1000.0, 1)
+                $status.ForeColor = [System.Drawing.Color]::ForestGreen
+                $status.Text = 'Prompt rewrite succeeded in ' + ([string]$genSec) + 's.'
+                $txtTestOut.Text = ([string]$res.text) -replace "`r?`n", "`r`n"
+            } else {
+                $status.ForeColor = [System.Drawing.Color]::Firebrick
+                $status.Text = 'Test failed: ' + [string]$res.error
+                $txtTestOut.Text = ''
+            }
+        } catch {
+            $status.ForeColor = [System.Drawing.Color]::Firebrick
+            $status.Text = 'Test failed: ' + $_.Exception.Message
+            $txtTestOut.Text = ''
+        } finally {
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+            $save.Enabled = $true
+            & $syncControls
+        }
+    })
+
+    $save.Add_Click({
+        $status.Text = ''
+        $payload = & $buildPayload
+        if ($payload.enabled -and -not $payload.model) {
+            $status.ForeColor = [System.Drawing.Color]::Firebrick
+            $status.Text = 'Click "Connect & load models" and select a model before saving.'
+            return
+        }
+        $tmp = Join-Path $env:TEMP ('confab-prompt-' + $PID + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.json')
+        try {
+            [IO.File]::WriteAllText($tmp, ($payload | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+            $resRaw = Invoke-App (@('scripts\prompt.cjs', 'set', '--file', $tmp, '--json') + $profileArgs)
+            $res = $resRaw | ConvertFrom-Json
+            if ($res.ok -ne $true) {
+                $status.ForeColor = [System.Drawing.Color]::Firebrick
+                $status.Text = 'Could not save: ' + [string]$res.error
+                return
+            }
+            $form.DialogResult = 'OK'
+            $form.Close()
+        } catch {
+            $status.ForeColor = [System.Drawing.Color]::Firebrick
+            $status.Text = 'Could not save: ' + $_.Exception.Message
+        } finally {
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        }
+    })
+
+    [void]$form.ShowDialog()
+}
+
 # --- Uninstall -----------------------------------------------------------------------------------------------------
 # The uninstaller asks, shows its progress and the summary itself, so the tray, Settings > Apps and uninstall.cmd all
 # open the same windows. It must run as its own process: it stops the service, which ends this one. The copy that setup
@@ -602,7 +1070,7 @@ function Show-Uninstall {
 }
 
 try {
-    switch ($Mode) { 'agents' { Show-Agents } 'diagnose' { Show-Diagnose } 'uninstall' { Show-Uninstall } 'vocabulary' { Show-Vocabulary } 'voice' { Show-Voice } }
+    switch ($Mode) { 'agents' { Show-Agents } 'diagnose' { Show-Diagnose } 'uninstall' { Show-Uninstall } 'vocabulary' { Show-Vocabulary } 'voice' { Show-Voice } 'prompt' { Show-Prompt } }
 } catch {
     [void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Confab', 'OK', 'Error')
 }

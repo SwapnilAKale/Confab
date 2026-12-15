@@ -80,6 +80,7 @@ function settings(dir = profileDir()) {
     vad: require('../vad-settings.cjs').resolve(value.vad),
     tts: require('../tts-settings.cjs').resolve(ttsSource),
     vocabulary: require('../asr-vocabulary.cjs').resolve(value.vocabulary),
+    prompt: require('../prompt-settings.cjs').resolve(value.prompt),
     talkbackCapMs: Number.isFinite(value.talkbackCapMs)
       ? Math.max(600000, Math.min(86400000, value.talkbackCapMs))
       : 7200000,

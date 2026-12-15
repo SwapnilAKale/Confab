@@ -40,6 +40,7 @@ class PcController {
     lazy = false,
     onTalkback = () => {},
     onDisarm = () => false,
+    refinePrompt = null,
     spoken = { sentences: 0, chars: 0 },
     maxRecordingMs = MAX_RECORDING_MS,
     voiceIdleMs = VOICE_IDLE_MS,
@@ -65,6 +66,7 @@ class PcController {
       lazy,
       onTalkback,
       onDisarm,
+      refinePrompt,
       spoken,
       maxRecordingMs,
       voiceIdleMs,
@@ -96,14 +98,19 @@ class PcController {
       voiceTurns: 0,
       voiceSent: 0,
       interruptions: 0,
-      echoDropped: 0
+      echoDropped: 0,
+      promptsRefined: 0
     };
     this.speech = Promise.resolve();
     this.actions = Promise.resolve();
     this.generation = 0;
     input.on('capture', e => {
       this.actions = this.actions
-        .then(() => (e.action === 'start' ? this.startCapture({ talkback: e.talkback === true }) : this.endCapture()))
+        .then(() =>
+          e.action === 'start'
+            ? this.startCapture({ talkback: e.talkback === true, prompt: e.prompt === true })
+            : this.endCapture()
+        )
         .catch(e => this.failCapture(e));
     });
     input.on('mute', () => this.toggleMute());
@@ -276,9 +283,10 @@ class PcController {
     if (c && this.state === 'recording') {
       if (!c.live) return { name: 'starting' };
       if (c.focusMoved) return { name: 'focus-moved' };
-      return { name: c.talkback ? 'recording-talkback' : 'recording' };
+      return { name: c.prompt ? 'recording-prompt' : c.talkback ? 'recording-talkback' : 'recording' };
     }
     if (c && this.state === 'transcribing') return { name: loading ? 'transcribing-loading' : 'transcribing' };
+    if (c && this.state === 'refining') return { name: 'refining' };
     if (this.voiceStarting) return { name: 'starting' };
     if (this.flash) return { name: this.flash, ...(this.flashReason ? { reason: this.flashReason } : {}) };
     if (this.lastSpeech?.state === 'playing') return { name: 'speaking' };

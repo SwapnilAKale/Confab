@@ -114,6 +114,7 @@ class WindowsTextInput extends EventEmitter {
     shortcuts = true,
     hotkeys,
     talkback = false,
+    prompt = false,
     partial = false,
     immediate = false,
     restoreClipboard = false,
@@ -125,9 +126,11 @@ class WindowsTextInput extends EventEmitter {
     this.restoreClipboard = restoreClipboard;
     this.partial = partial;
     this.immediate = immediate;
+    this.talkbackEnabled = talkback;
+    this.shortcutsEnabled = shortcuts;
     this.missing = [];
     this.on('error', () => {});
-    this.hotkeys = require('./hotkeys.cjs').parseHotkeys(hotkeys, { talkback });
+    this.hotkeys = require('./hotkeys.cjs').parseHotkeys(hotkeys, { talkback, prompt });
     this.wait = wait;
     this.shortcutQueue = Promise.resolve();
     if (!api && process.platform !== 'win32') throw Error('Focused-app dictation currently requires Windows.');
@@ -156,7 +159,8 @@ class WindowsTextInput extends EventEmitter {
       captureHotkey: keys[1],
       disarmHotkey: keys[2],
       ...(this.hotkeys.talkback ? { talkbackHotkey: keys[3] } : {}),
-      ...(this.hotkeys.voice ? { voiceHotkey: keys[4] } : {})
+      ...(this.hotkeys.voice ? { voiceHotkey: keys[4] } : {}),
+      ...(this.hotkeys.prompt ? { promptHotkey: keys[5] } : {})
     };
     const conflicts = Object.values(this.hotkeys)
       .filter((_, i) => !keys[i])
@@ -186,9 +190,10 @@ class WindowsTextInput extends EventEmitter {
     // Voice mode (resident only): the voice key toggles hands-free turns in the focused box. Stopping is always
     // possible, even while a turn is being pasted.
     const voiceKey = id === 5 && this.immediate && this.hotkeys.voice && !this.hotkeys.voice.off;
-    // In voice mode any dictation key ends it (the voice key, or 8 and 7, which a user may press out of habit), even
+    const promptKey = id === 6 && this.hotkeys.prompt && !this.hotkeys.prompt.off;
+    // In voice mode any dictation key ends it (the voice key, or 8, 7 and 9, which a user may press out of habit), even
     // while a turn is being pasted.
-    if (this.voice && (voiceKey || id === 2 || (id === 4 && this.hotkeys.talkback))) {
+    if (this.voice && (voiceKey || id === 2 || (id === 4 && this.hotkeys.talkback) || promptKey)) {
       this.voice = false;
       this.unwatchFocus();
       this.emit('voice', { action: 'stop' });
@@ -207,7 +212,7 @@ class WindowsTextInput extends EventEmitter {
     }
     // Stopping or cancelling an active recording (e.g. camera mode pasting a piece mid-session) must always work,
     // even while a paste is running.
-    if (this.immediate && this.recording && (id === 2 || (id === 4 && this.hotkeys.talkback))) {
+    if (this.immediate && this.recording && (id === 2 || (id === 4 && this.hotkeys.talkback) || promptKey)) {
       this.recording = false;
       this.unwatchFocus();
       this.emit('capture', { action: 'end' });
@@ -255,12 +260,12 @@ class WindowsTextInput extends EventEmitter {
       this.emit('voice', { action: 'start' });
       return;
     }
-    if (this.immediate && (id === 2 || (id === 4 && this.hotkeys.talkback))) {
+    if (this.immediate && (id === 2 || (id === 4 && this.hotkeys.talkback) || promptKey)) {
       // Start (or stop) now; never wait for UI Automation before giving feedback.
       this.recording = !this.recording;
       if (this.recording) {
         this.target = null;
-        this.emit('capture', { action: 'start', talkback: id === 4 });
+        this.emit('capture', { action: 'start', talkback: id === 4, ...(promptKey ? { prompt: true } : {}) });
         this.watchUserInput();
         this.armed = this.arm().then(
           result => {
@@ -289,8 +294,8 @@ class WindowsTextInput extends EventEmitter {
     if (id === 1) {
       if (this.immediate) this.emit('press', { action: 'arm' });
       this.emit('arm', { result: await this.arm(), ...(this.immediate ? { acknowledged: true } : {}) });
-    } else if (id === 2 || (id === 4 && this.hotkeys.talkback)) {
-      // Either dictation key stops an active recording; the key that started it sets its mode.
+    } else if (id === 2 || (id === 4 && this.hotkeys.talkback) || promptKey) {
+      // Any dictation key stops an active recording; the key that started it sets its mode.
       if (!this.recording) {
         const result = await this.arm();
         if (result.status !== 'armed') {
@@ -301,13 +306,27 @@ class WindowsTextInput extends EventEmitter {
       this.recording = !this.recording;
       this.emit('capture', {
         action: this.recording ? 'start' : 'end',
-        talkback: this.recording ? id === 4 : undefined
+        talkback: this.recording ? id === 4 : undefined,
+        ...(this.recording && promptKey ? { prompt: true } : {})
       });
     } else if (id === 3) {
       this.target = null;
       this.recording = false;
       this.emit('disarmed');
     }
+  }
+  // Updates registered hotkeys live (for example when optional Prompt Mode is enabled or disabled in the tray).
+  updateHotkeys(overrides = {}, { prompt = false } = {}) {
+    if (this.closed) return false;
+    const next = require('./hotkeys.cjs').parseHotkeys(overrides, { talkback: this.talkbackEnabled, prompt });
+    this.hotkeys = next;
+    if (!this.shortcutsEnabled || this.paused) return true;
+    this.api.unregisterHotkeys();
+    this.api.pollHotkeys();
+    const keys = this.api.registerHotkeys(this.hotkeys);
+    this.missing = Object.keys(this.hotkeys).filter((_, i) => !keys[i]);
+    if (this.missing.length) this.emit('hotkeys', { missing: this.missing.map(a => this.hotkeys[a].label), restored: [] });
+    return this.missing.length === 0;
   }
   // Retries shortcuts another process held. Returns the labels registered by this call.
   retryHotkeys() {
@@ -554,7 +573,7 @@ class WindowsTextInput extends EventEmitter {
     }, TAP_POLL_MS);
     this.tapWatch.unref?.();
   }
-  async insert(text, autoSend = false, { separate = false } = {}) {
+  async insert(text, autoSend = false, { separate = false, multiline = false } = {}) {
     if (this.busy) return { status: 'rejected', reason: 'insertion_busy' };
     // Immediate mode: use the box checked at the start, or check the box focused now.
     if (this.immediate && !this.target) {
@@ -576,7 +595,8 @@ class WindowsTextInput extends EventEmitter {
     try {
       if (typeof text !== 'string' || !text.trim() || text.length > 20000)
         return { status: 'rejected', reason: 'invalid_text' };
-      if (/[\x00-\x1f\x7f-\x9f]/u.test(text)) return { status: 'rejected', reason: 'control_characters' };
+      const forbidden = multiline ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u : /[\x00-\x1f\x7f-\x9f]/u;
+      if (forbidden.test(text)) return { status: 'rejected', reason: 'control_characters' };
       let reason = this.guard(true);
       if (reason) return { status: 'rejected', reason };
       stage = 'inspect_target';

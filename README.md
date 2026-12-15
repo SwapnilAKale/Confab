@@ -59,15 +59,16 @@ Click into any text box, in any app, then:
 | **Ctrl+Shift+8** | **Dictate.** Press, wait for the beep and the red badge, speak, press again. The text is pasted into the box.                                                                                                 |
 | **Ctrl+Shift+7** | **Dictate with talk-back.** The same, with a purple badge. When you send that message to a connected agent, its reply is read aloud once.                                                                     |
 | **Ctrl+Shift+6** | **Voice mode** (on/off). Talk to the agent hands-free in the box you clicked into. See [Voice mode](#voice-mode).                                                                                             |
+| **Ctrl+Shift+9** | **Prompt mode** *(optional, off by default)*. Speak freely, fix dictation errors, and rewrite your thoughts into a clean prompt before pasting (no Enter). Enable in tray → **Prompt mode…** with your own API key (Google Gemini, OpenAI, or Anthropic Claude). |
 | **Ctrl+Shift+0** | **Cancel / Resume.** Stops a reply that is being read, discards a recording in progress and cancels a waiting talk-back. Pressed when there is nothing to cancel, it reads the rest of the reply you stopped. |
 
-- A small badge near the pointer shows what is happening: Starting…, Dictating, Talk-back, Transcribing, Pasted.
+- A small badge near the pointer shows what is happening: Starting…, Dictating, Talk-back, Prompting, Transcribing, Refining prompt…, Pasted.
 - If you click away while recording, the badge warns you. If the text can't be pasted into the same box, it is copied to the clipboard instead, and a notification tells you.
 - The first dictation after start-up, or after 15 idle minutes, takes longer while the models load.
 - A dictation can last up to 10 minutes. At 10 minutes it stops by itself with three falling tones, and what you said is pasted as usual. Press the hotkey again to continue.
 - Only the opening of a reply is read: its first paragraph, up to 3 sentences. Tick **Read full reply** in the tray to hear the whole reply. Code, file paths, links and JSON are never read out.
 
-**Tray menu** (click the icon): **Read-aloud** (**Talk-back only**, **Off**, **Read full reply**, **Speaker mode (prevent echo)**, **Replay last reply**, **Resume stopped reply**, **Voice…**, **Speed**), **Shortcuts** (live hotkeys, **Pause hotkeys**, **Mute voice mode**), **Status badge near pointer**, **Camera mode**, **Camera preview**, **Custom words…**, **Connect agents…**, **Diagnose…**, **Updates** (**Restart to update**, **Check for updates…**, **Check for updates automatically**), **Restart Confab**, **Uninstall Confab…** and **Quit Confab**. After quitting, start it again from **Start → Confab**.
+**Tray menu** (click the icon): **Read-aloud** (**Talk-back only**, **Off**, **Read full reply**, **Speaker mode (prevent echo)**, **Replay last reply**, **Resume stopped reply**, **Voice…**, **Speed**), **Shortcuts** (live hotkeys, **Pause hotkeys**, **Mute voice mode**), **Status badge near pointer**, **Camera mode**, **Camera preview**, **Custom words…**, **Prompt mode…**, **Connect agents…**, **Diagnose…**, **Updates** (**Restart to update**, **Check for updates…**, **Check for updates automatically**), **Restart Confab**, **Uninstall Confab…** and **Quit Confab**. After quitting, start it again from **Start → Confab**.
 
 ### Camera mode
 
@@ -144,7 +145,7 @@ Any of these does the same:
   powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Confab\uninstaller\uninstall.ps1"
   ```
 
-It asks whether to keep the downloaded speech models (to reinstall later without downloading them again) or delete them, then shows its progress and a summary. It removes the hook in every agent it connected, restoring each agent's settings; the background service, its sign-in entry, the Start menu and Settings entries; and the app, its Node.js and your Confab settings.
+It asks whether to keep the downloaded speech models (to reinstall later without downloading them again) or delete them, then shows its progress and a summary. It removes the hook in every agent it connected, restoring each agent's settings; the background service, its sign-in entry, the Start menu and Settings entries; and the app, its Node.js, your Confab settings and any saved Prompt mode API keys (including from Windows Credential Manager).
 
 It works in an order that never leaves Confab half-removed:
 
@@ -178,6 +179,7 @@ If Confab cannot read the file (a typing mistake, or a file cut short), it says 
 | `vad`                            | see below                   | How speech is found in the recording: `{"threshold": 0.3, "preSpeechSeconds": 0.75, "minSilenceSeconds": 0.5}`.                                                                                                                                                                                                                                                                                                                                                      |
 | `tts`                            | `ljspeech`, `1.0`           | Speech synthesis voice and pacing: `{"voice": "ljspeech", "speed": 1.0, "silenceScale": 0.2}`. `voice` takes `"ljspeech"` (default US English, Public Domain) or `"cori"` (UK English, Public Domain), also selectable from **Read-aloud → Voice…** in the tray; `speed` is `0.5`–`2.0`; `silenceScale` is `0.05`–`1.0`.                                                                                                                                             |
 | `vocabulary`                     | built-in coding/AI terms on | Boosts recognition of AI, coding and agentic terms (such as Claude Code, agentic workflow, Confab, MCP, TypeScript, Supabase) in Parakeet and fixes unambiguous mishearings. Edit from the tray menu (**Custom words…**) or in `settings.json`: `{"terms": ["MyProject"], "replacements": {"my project": "MyProject"}}`. Set `"builtins": false` to use only your own list, `"boost"` (`0`–`8`, default `5`) to tune strength, or `"enabled": false` to turn it off. |
+| `prompt`                         | off (`enabled: false`)      | Optional Prompt Engineering Mode (`Ctrl+Shift+9`): repairs ASR mistakes/fillers and rewrites rough dictation into a clean, structured prompt before pasting. Configure from tray → **Prompt mode…** with your own API key (`gemini`, `openai`, or `anthropic`). API keys are kept separately in `prompt-auth.json` (never in `settings.json`).                                                                                                                                   |
 
 The `vad` values tune the speech detector (Silero VAD). Leave them alone unless dictation misbehaves, and change one at a time:
 

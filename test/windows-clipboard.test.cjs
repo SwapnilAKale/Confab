@@ -370,17 +370,34 @@ test('voice mode ended while its turn is being pasted: the words stay pasted and
   assert.equal((await native.insert(' next', true)).submitted, true, 'while voice mode is on, a turn is still sent');
   assert.equal(state.enters, 1);
 });
-test('rich-text editors that normalize NBSP, zero-width sentinels, or expose text via TextPattern still verify cleanly', async t => {
+test('rich-text editors that normalize NBSP, zero-width sentinels, blank lines, markdown bullets, or expose text via TextPattern still verify cleanly', async t => {
+  // 1. NBSP + zero-width space + collapsed paragraph breaks (Lexical / ProseMirror / Electron chat boxes)
   {
     const { native, state, api } = await setup(t);
     api.paste = () => {
       state.pastes++;
-      state.value = '\u200bHello\u00a0world\u200b';
+      state.value = '\u200bHello\u00a0world\nSecond\u00a0line\u200b';
       return true;
     };
-    const res = await native.insert('Hello world');
+    const res = await native.insert('Hello world\n\nSecond line', false, { multiline: true });
     assert.equal(res.status, 'inserted');
   }
+  // 2. Rich-text auto-formatted markdown bullets & inline code (Prompt Mode)
+  {
+    const { native, state, api } = await setup(t);
+    api.paste = () => {
+      state.pastes++;
+      state.value = 'Refactor src/server.ts\nValidate JWT tokens\nReturn 401 on expired tokens';
+      return true;
+    };
+    const res = await native.insert(
+      'Refactor `src/server.ts`\n- Validate **JWT** tokens\n- Return 401 on expired tokens',
+      false,
+      { multiline: true }
+    );
+    assert.equal(res.status, 'inserted');
+  }
+  // 3. Chromium ValuePattern stays stuck on placeholder while TextPattern (textValue) has the pasted text
   {
     const { native, state, api, accessibility } = await setup(t);
     state.value = 'Ask anything...';
