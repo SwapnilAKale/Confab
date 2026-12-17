@@ -128,7 +128,9 @@ function createWindowsApi() {
         closeDesktop(desktop);
       }
     },
-    // Only sampled during explicit insertion checks; no key event capture/log.
+    // Sampled during insertion checks, and every 10 ms from a dictation's stop key until its paste
+    // (WindowsTextInput.watchKeysAfterStop). Only whether any key is held: no key event capture/log, and which key
+    // is never read.
     keysDown() {
       for (let key = 1; key < 255; key++) if (keyState(key) & 0x8000) return true;
       return false;

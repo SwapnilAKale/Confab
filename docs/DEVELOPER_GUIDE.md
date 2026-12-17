@@ -85,6 +85,7 @@ Keys can be changed in `settings.json` (quit first): `"hotkeys": {"capture": "Ct
 - Badge states: ○ Starting…, ● Dictating, ◆ Talk-back, ✦ Prompting, ● Camera, ◆ Camera talk-back, ○ Camera — no face, ◌ Camera — looking away, ⚠ Camera blocked, ⚠ Focus moved, … Transcribing / Transcribing — loading models…, ✦ Refining prompt…, ✓ Pasted, ⧉ Not pasted — copied, ✕ Failed (the reason is in a notification), … Preparing reply, ♪ Speaking. Voice mode adds ○ Voice — waiting for you to speak, ◉ Voice — listening, ⊘ Voice — muted and ➤ Sent.
 - **Same box** means the same top-level window, the same UI Automation element runtime id, and the same containing document (runtime id and title). A recreated element or another browser tab counts as a different box, and the text is copied, never pasted.
 - After a verified paste the previous clipboard is restored, unless another app changed it meanwhile. A changed focus, a locked desktop or active typing never triggers an automatic retry; the draft is left on the clipboard. If clipboard access itself fails, the draft is saved under `drafts/` in the profile.
+- After the stop, a dictation is pasted as soon as recognition (and any prompt rewrite) is done and the stop hotkey's keys are released, checked every 10 ms and never later than 800 ms after the stop (`finish` in `src/pc/controller-capture.cjs`): a paste while they are held would be refused as typing, or land as Ctrl+Shift+V. From the stop until the paste, `WindowsTextInput.watchKeysAfterStop` samples every 10 ms whether any key is held (`WindowsApi.keysDown`: yes or no only, never which key; at most 10 s). If no key went down after the hotkey was released, the paste skips its 250 ms wait for typing in the box and the read of the box after it (`insert(text, autoSend, {quiet: true})`); every other check stays, including no key held at paste time and the read of the box after the clipboard is set. Otherwise the paste waits 250 ms, reads the box again and refuses if its text changed.
 
 ### Voice mode internals
 
@@ -319,7 +320,7 @@ npm test
   | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
   | Word error rate, Kokoro voice (12 prompts, 115 words) | 0.9% (1 error: "build" heard as "bill"). A pipeline check, not accuracy on human speech.        |
   | Stop press to text ready                              | median 581 ms, max 965 ms                                                                       |
-  | Stop press to paste                                   | median 803 ms (Confab waits at least 800 ms before pasting)                                     |
+  | Stop press to paste                                   | Outdated: median 803 ms with the old fixed 800 ms wait; not re-measured with the new paste rule |
   | Reply received to first audio                         | median 1.3 s, max 3.1 s                                                                         |
   | Read-aloud real-time factor                           | median 0.43 (speech is made about 2.3 times faster than it plays)                               |
   | Model load (first use after idle unload)              | 3.3 s                                                                                           |

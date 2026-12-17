@@ -7,6 +7,7 @@ const now = () => performance.timeOrigin + performance.now();
 // Stages in pipeline order; each is printed as milliseconds since the stop key, when present.
 const STAGES = [
   ['captureEnd', 'captureEnd'],
+  ['keysReleased', 'keysReleased'],
   ['lastAudio', 'lastAudioToVad'],
   ['vadFlush', 'vadFlush'],
   ['vadDone', 'vadDone'],
@@ -36,6 +37,7 @@ function format(t, outcome) {
       Math.round(t.asrDecodeMs) +
       'ms decoding'
     : ' | asr none after stop';
+  if (t.typingCheck) line += ' | typing check ' + t.typingCheck;
   if (t.limit) line += ' | stopped by time limit';
   return line + ' | ' + outcome;
 }

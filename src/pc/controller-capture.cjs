@@ -97,6 +97,8 @@ class DictationCapture {
     clearTimeout(capture.limit);
     this.state = 'transcribing';
     this.endedAt = Date.now();
+    // Watches the stop hotkey's keys until the paste, which starts once they are released (see finish).
+    this.input.watchKeysAfterStop?.();
     this.refreshBadge();
     await Promise.resolve(this.audio.stop()).catch(() => {});
     if (capture.timing) capture.timing.captureEnd = latency.now();
@@ -154,6 +156,7 @@ class DictationCapture {
             if (capture.timing) capture.timing.refineEnd = latency.now();
             if (this.closed || this.capture !== capture) return;
             if (refined?.discard) {
+              this.input.unwatchKeysAfterStop?.();
               latency.print(capture.timing, 'discarded by prompt mode');
               this.capture = null;
               this.state = 'ready';
@@ -185,14 +188,29 @@ class DictationCapture {
         this.saveDraft(text);
       } catch {}
       if (capture.timing) capture.timing.readyToPaste = latency.now();
-      await delay(Math.max(0, 800 - (Date.now() - this.endedAt)));
+      // Paste once the stop hotkey's keys are released, checked every 10 ms and never later than 800 ms after the
+      // stop: a paste while they are held is refused as typing (or would land as Ctrl+Shift+V). An input that cannot
+      // tell waits the full 800 ms.
+      const pasteBy = this.endedAt + 800;
+      if (typeof this.input.keysReleasedSinceStop === 'function')
+        while (Date.now() < pasteBy && !this.input.keysReleasedSinceStop()) await delay(10);
+      else await delay(Math.max(0, pasteBy - Date.now()));
       if (this.closed || this.capture !== capture) return;
+      // No key went down since the hotkey was released: the paste skips its wait for typing in the box.
+      const quiet = this.input.quietSinceStop?.() === true;
+      if (capture.timing) {
+        const releasedAt = this.input.stopKeys?.releasedAt;
+        if (Number.isFinite(releasedAt)) capture.timing.keysReleased = releasedAt;
+        capture.timing.typingCheck = quiet ? 'skipped' : 'full';
+      }
+      this.input.unwatchKeysAfterStop?.();
       if (capture.timing) {
         capture.timing.injectStart = latency.now();
         this.input.insertTiming = null;
       }
-      const result = multiline
-        ? await this.input.insert(text, this.autoSend, { multiline: true })
+      const options = { ...(multiline ? { multiline: true } : {}), ...(quiet ? { quiet: true } : {}) };
+      const result = Object.keys(options).length
+        ? await this.input.insert(text, this.autoSend, options)
         : await this.input.insert(text, this.autoSend);
       if (capture.timing) {
         capture.timing.injectEnd = latency.now();
@@ -238,6 +256,7 @@ class DictationCapture {
               : 'Draft was not inserted.'
         );
     } else {
+      this.input.unwatchKeysAfterStop?.();
       latency.print(capture.timing, 'no speech recognized');
       this.capture = null;
       this.state = 'ready';
@@ -293,6 +312,7 @@ class DictationCapture {
   failCapture(error) {
     const capture = this.capture;
     this.capture = null;
+    this.input?.unwatchKeysAfterStop?.();
     clearTimeout(capture?.limit);
     clearTimeout(capture?.deadline);
     capture?.refineAbort?.abort();
@@ -324,6 +344,7 @@ class DictationCapture {
   async cancelCapture({ discard = false } = {}) {
     const capture = this.capture;
     this.capture = null;
+    this.input?.unwatchKeysAfterStop?.();
     clearTimeout(capture?.limit);
     clearTimeout(capture?.deadline);
     capture?.refineAbort?.abort();

@@ -18,6 +18,10 @@ const TAP_POLL_MS = 20,
 const INPUT_POLL_MS = 30,
   OWN_KEYS_MS = 400,
   FOLLOW_LEAD_MS = 300;
+// From a dictation's stop key until its paste (watchKeysAfterStop): whether any key is held, sampled every KEYS_POLL_MS
+// (yes or no only; which key is never read or kept). The sampling ends by itself after KEYS_WATCH_MAX_MS.
+const KEYS_POLL_MS = 10,
+  KEYS_WATCH_MAX_MS = 10000;
 function normalizePasteText(value) {
   return String(value || '')
     .replace(/[\u200b-\u200d\ufeff]/g, '')
@@ -574,7 +578,69 @@ class WindowsTextInput extends EventEmitter {
     }, TAP_POLL_MS);
     this.tapWatch.unref?.();
   }
-  async insert(text, autoSend = false, { separate = false, multiline = false } = {}) {
+  // A dictation's stop: watches whether any key is held, every KEYS_POLL_MS, until the paste (unwatchKeysAfterStop), the
+  // first key pressed after the stop key's keys were released, or KEYS_WATCH_MAX_MS. Yes or no only: which key is never
+  // read or kept.
+  watchKeysAfterStop() {
+    this.unwatchKeysAfterStop();
+    if (typeof this.api?.keysDown !== 'function') return;
+    const watch = (this.stopKeys = {
+      startedAt: Date.now(),
+      released: false,
+      releasedAt: null,
+      pressedAgain: false,
+      expired: false,
+      timer: null
+    });
+    watch.timer = setInterval(() => this.sampleKeysAfterStop(watch), KEYS_POLL_MS);
+    watch.timer.unref?.();
+    this.sampleKeysAfterStop(watch);
+  }
+  sampleKeysAfterStop(watch = this.stopKeys) {
+    if (!watch || watch !== this.stopKeys || watch.pressedAgain || watch.expired) return;
+    if (Date.now() - watch.startedAt > KEYS_WATCH_MAX_MS) {
+      watch.expired = true;
+      clearInterval(watch.timer);
+      return;
+    }
+    let down;
+    try {
+      down = this.api.keysDown();
+    } catch {
+      return;
+    }
+    if (!watch.released) {
+      if (!down) Object.assign(watch, { released: true, releasedAt: latency.now() });
+    } else if (down) {
+      watch.pressedAgain = true;
+      clearInterval(watch.timer);
+    }
+  }
+  unwatchKeysAfterStop() {
+    clearInterval(this.stopKeys?.timer);
+    this.stopKeys = null;
+  }
+  // Whether the stop key's keys are all released (while the watch runs); otherwise whether no key is held now.
+  keysReleasedSinceStop() {
+    const watch = this.stopKeys;
+    if (watch) this.sampleKeysAfterStop(watch);
+    if (watch && !watch.expired) return watch.released;
+    try {
+      return !this.api.keysDown();
+    } catch {
+      return false;
+    }
+  }
+  // No key went down since the stop key's keys were released, seen by a watch still running: nobody typed after the stop.
+  quietSinceStop() {
+    const watch = this.stopKeys;
+    if (!watch) return false;
+    this.sampleKeysAfterStop(watch);
+    return watch.released && !watch.pressedAgain && !watch.expired;
+  }
+  // quiet: no key went down since the dictation's stop (quietSinceStop), so the wait that detects typing in the box is
+  // skipped. Every other check stays.
+  async insert(text, autoSend = false, { separate = false, multiline = false, quiet = false } = {}) {
     if (this.busy) return { status: 'rejected', reason: 'insertion_busy' };
     // Immediate mode: use the box checked at the start, or check the box focused now.
     if (this.immediate && !this.target) {
@@ -614,13 +680,16 @@ class WindowsTextInput extends EventEmitter {
           : text;
       reason = this.guard(true);
       if (reason) return { status: 'rejected', reason };
-      // Detect editing in this field, not unrelated mouse movement elsewhere.
-      await this.wait(250);
-      reason = this.guard(true);
-      if (reason) return { status: 'rejected', reason };
-      const settled = await this.field();
-      if (settled.status !== 'editable') return settled;
-      if (settled.value !== before.value) return { status: 'rejected', reason: 'typing_active' };
+      // Detect editing in this field, not unrelated mouse movement elsewhere. Not needed when no key went down since the
+      // stop (quiet); the box is still read again after the clipboard is set.
+      if (quiet !== true) {
+        await this.wait(250);
+        reason = this.guard(true);
+        if (reason) return { status: 'rejected', reason };
+        const settled = await this.field();
+        if (settled.status !== 'editable') return settled;
+        if (settled.value !== before.value) return { status: 'rejected', reason: 'typing_active' };
+      }
       if (this.restoreClipboard) {
         stage = 'preserve_clipboard';
         savedClipboard = this.api.saveClipboard();
@@ -745,6 +814,7 @@ class WindowsTextInput extends EventEmitter {
     clearInterval(this.poll);
     clearInterval(this.tapWatch);
     clearInterval(this.inputWatch);
+    this.unwatchKeysAfterStop();
     this.unwatchFocus();
     this.target = null;
     this.accessibility.close();
