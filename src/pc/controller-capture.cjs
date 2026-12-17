@@ -2,6 +2,7 @@
 // Dictation capture: PcController methods (attached to its prototype in controller.cjs; `this` is the controller).
 const crypto = require('node:crypto');
 const { delay } = require('./controller-helpers.cjs');
+const latency = require('../latency-timing.cjs');
 class DictationCapture {
   async startCapture({ talkback = false, prompt = false } = {}) {
     if (this.cameraMode && !prompt) return this.startCameraCapture({ talkback });
@@ -84,11 +85,21 @@ class DictationCapture {
     const capture = this.capture;
     if (capture?.camera) return this.stopCameraCapture();
     if (!capture || capture.voice || this.state !== 'recording') return;
+    if (latency.enabled) {
+      // A stop key seen during this recording; a time-limit stop starts the clock now.
+      const keyAt = this.stopKeyAt;
+      capture.timing = {
+        stop: !limit && keyAt >= capture.pressedAt ? keyAt : latency.now(),
+        ...(limit ? { limit: true } : {})
+      };
+      this.stopKeyAt = null;
+    }
     clearTimeout(capture.limit);
     this.state = 'transcribing';
     this.endedAt = Date.now();
     this.refreshBadge();
     await Promise.resolve(this.audio.stop()).catch(() => {});
+    if (capture.timing) capture.timing.captureEnd = latency.now();
     await this.input.request('capture-reset');
     capture.deadline = setTimeout(
       () => this.failCapture(Error('Transcription timed out.')),
@@ -104,8 +115,10 @@ class DictationCapture {
     if (this.capture !== capture || this.closed) return;
     if (event.type === 'final' && typeof event.text === 'string' && event.text.trim())
       capture.parts.push(event.text.trim());
-    else if (event.type === 'capture-done') void this.finish(capture).catch(e => this.failCapture(e));
-    else if (event.type === 'error') this.failCapture(Error(event.message || 'Speech recognition failed.'));
+    else if (event.type === 'capture-done') {
+      if (capture.timing && event.timing) Object.assign(capture.timing, event.timing);
+      void this.finish(capture).catch(e => this.failCapture(e));
+    } else if (event.type === 'error') this.failCapture(Error(event.message || 'Speech recognition failed.'));
   }
   async finish(capture) {
     clearTimeout(capture.deadline);
@@ -133,12 +146,15 @@ class DictationCapture {
           this.state = 'refining';
           capture.refineAbort = new AbortController();
           this.refreshBadge();
+          if (capture.timing) capture.timing.refineStart = latency.now();
           try {
             const refined = await this.refinePrompt(text, {
               signal: capture.refineAbort.signal
             });
+            if (capture.timing) capture.timing.refineEnd = latency.now();
             if (this.closed || this.capture !== capture) return;
             if (refined?.discard) {
+              latency.print(capture.timing, 'discarded by prompt mode');
               this.capture = null;
               this.state = 'ready';
               this.refreshBadge();
@@ -154,6 +170,7 @@ class DictationCapture {
               this.failure('Prompt refinement failed (' + (refined?.error || 'unknown error') + '). Pasting raw dictation.');
             }
           } catch (error) {
+            if (capture.timing) capture.timing.refineEnd = latency.now();
             if (this.closed || this.capture !== capture) return;
             this.failure('Prompt refinement failed (' + (error?.message || 'unknown error') + '). Pasting raw dictation.');
           } finally {
@@ -167,11 +184,25 @@ class DictationCapture {
       try {
         this.saveDraft(text);
       } catch {}
+      if (capture.timing) capture.timing.readyToPaste = latency.now();
       await delay(Math.max(0, 800 - (Date.now() - this.endedAt)));
       if (this.closed || this.capture !== capture) return;
+      if (capture.timing) {
+        capture.timing.injectStart = latency.now();
+        this.input.insertTiming = null;
+      }
       const result = multiline
         ? await this.input.insert(text, this.autoSend, { multiline: true })
         : await this.input.insert(text, this.autoSend);
+      if (capture.timing) {
+        capture.timing.injectEnd = latency.now();
+        const stamps = this.input.insertTiming;
+        if (stamps) {
+          if (Number.isFinite(stamps.clipboardSet)) capture.timing.clipboardSet = stamps.clipboardSet;
+          if (Number.isFinite(stamps.pasteSent)) capture.timing.pasteSent = stamps.pasteSent;
+        }
+        latency.print(capture.timing, result.status + (result.reason ? ' (' + result.reason + ')' : ''));
+      }
       this.lastInsertion = result;
       // Why a dictation was not pasted (codes only): the refusal, the check that failed, and whether the box was
       // confirmed when recording started. Kept until the next refusal, so a later successful paste does not hide it.
@@ -207,6 +238,7 @@ class DictationCapture {
               : 'Draft was not inserted.'
         );
     } else {
+      latency.print(capture.timing, 'no speech recognized');
       this.capture = null;
       this.state = 'ready';
       this.rejectPress(

@@ -12,6 +12,7 @@ const { DictationCapture } = require('./controller-capture.cjs'),
   { CameraMode } = require('./controller-camera.cjs'),
   { ReplySpeech } = require('./controller-speech.cjs');
 const { SelfEcho } = require('./self-echo.cjs');
+const latency = require('../latency-timing.cjs');
 // Copies the methods of each group onto `target` as non-enumerable properties, like methods declared in a class.
 function addMethods(target, ...groups) {
   for (const group of groups)
@@ -105,6 +106,8 @@ class PcController {
     this.actions = Promise.resolve();
     this.generation = 0;
     input.on('capture', e => {
+      // CONFAB_TIMING=1: the moment the stop key reached the controller (the dictation latency log starts here).
+      if (latency.enabled && e.action !== 'start') this.stopKeyAt = latency.now();
       this.actions = this.actions
         .then(() =>
           e.action === 'start'

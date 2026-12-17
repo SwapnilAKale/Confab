@@ -2,6 +2,7 @@ const { fork } = require('node:child_process'),
   path = require('node:path');
 const { VadClient } = require('./vad-client.cjs'),
   { RecognitionQueue } = require('./recognition-queue.cjs');
+const latency = require('./latency-timing.cjs');
 function startManualRecognition(modelRoot, send) {
   const vocabularyApi = require('./asr-vocabulary.cjs'),
     vocabulary = vocabularyApi.fromEnv();
@@ -17,6 +18,7 @@ function startManualRecognition(modelRoot, send) {
     ready = false,
     active = null,
     recording = false,
+    activeSentAt = 0,
     turnSettle = require('./turn-settings.cjs').DEFAULT_SETTLE;
   const streams = new Map(),
     lastStatus = new Map();
@@ -48,6 +50,7 @@ function startManualRecognition(modelRoot, send) {
     if (active) {
       active.previewPolicy = cadence.snapshot();
       active.queueMs = Date.now() - active.queuedAt;
+      if (latency.enabled) activeSentAt = latency.now();
       if (recording) {
         const { samples, ...meta } = active;
         send({ ...meta, type: 'decode-start' });
@@ -58,7 +61,14 @@ function startManualRecognition(modelRoot, send) {
       if (s.closed && !s.queue.finals.length && !s.queue.preview && active?.captureId !== s.id) {
         streams.delete(s.id);
         s.vad.close();
-        send({ type: 'capture-done', epoch, route: s.route, captureId: s.id });
+        send({
+          type: 'capture-done',
+          epoch,
+          route: s.route,
+          captureId: s.id,
+          // CONFAB_TIMING=1 only: this worker's stage times for the dictation latency log.
+          ...(latency.enabled ? { timing: { ...s.timing, workerDone: latency.now() } } : {})
+        });
       }
     status();
   }
@@ -71,7 +81,8 @@ function startManualRecognition(modelRoot, send) {
       offset: e.offset || 0,
       camera: e.camera === true,
       queue: new RecognitionQueue({ cadence }),
-      closed: false
+      closed: false,
+      ...(latency.enabled ? { timing: {} } : {})
     };
     s.vad = new VadClient(modelRoot, {
       contextOverlap: process.env.VOICE_CONTEXT_OVERLAP !== '0',
@@ -123,7 +134,10 @@ function startManualRecognition(modelRoot, send) {
           } else if (event.type === 'activity')
             send({ ...event, utteranceId, timing, epoch, route: s.route, captureId: s.id });
         }
-        if (flushed) s.closed = true;
+        if (flushed) {
+          s.closed = true;
+          if (s.timing) s.timing.vadDone = latency.now();
+        }
         const seconds = [...streams.values()].reduce((n, s) => n + s.queue.seconds, 0);
         if (seconds > 60) return fail('Recognition fell behind. Your unfinished speech was not sent.');
         pump();
@@ -149,6 +163,16 @@ function startManualRecognition(modelRoot, send) {
     const job = active,
       s = job && streams.get(job.captureId),
       visible = s && job.epoch === epoch && s.queue.mayShow(job);
+    // CONFAB_TIMING=1 only: decodes that finish after the recording closed are the ones the paste waits for.
+    if (s?.timing && s.closing) {
+      const t = s.timing;
+      if (!Number.isFinite(t.asrStart))
+        Object.assign(t, { asrStart: activeSentAt, asrPieces: 0, asrAudioSec: 0, asrDecodeMs: 0 });
+      t.asrEnd = latency.now();
+      t.asrPieces++;
+      t.asrAudioSec += (job.samples?.byteLength || 0) / 4 / 16000;
+      t.asrDecodeMs += Number(e.decodeMs) || 0;
+    }
     if (visible && (job.timing?.overlapSeconds || job.timing?.contextOverlapSeconds)) {
       try {
         const contextSeconds = job.timing.overlapSeconds
@@ -251,6 +275,7 @@ function startManualRecognition(modelRoot, send) {
       }
       if (e.type === 'audio') {
         const s = streams.get(e.captureId);
+        if (s && !s.closed && s.timing) s.timing.lastAudio = latency.now();
         if (s && !s.closed) s.vad.push(new Float32Array(e.samples));
         else send({ type: 'consumed', epoch, sampleCount: e.samples.byteLength / 4 });
       }
@@ -267,6 +292,7 @@ function startManualRecognition(modelRoot, send) {
         const s = streams.get(e.captureId);
         if (s && !s.closing) {
           s.closing = true;
+          if (s.timing) s.timing.vadFlush = latency.now();
           s.vad.flush();
         }
       }

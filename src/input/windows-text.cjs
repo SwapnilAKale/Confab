@@ -1,5 +1,6 @@
 'use strict';
 const { EventEmitter } = require('node:events');
+const latency = require('../latency-timing.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Voice mode: how long after a send a changed window title is taken as the app naming the chat (see boxDifference).
 // Apps name a new chat within a few seconds; only the first title change after each send is accepted.
@@ -626,6 +627,8 @@ class WindowsTextInput extends EventEmitter {
       }
       stage = 'write_clipboard';
       const sequence = this.api.setClipboard(pasteText);
+      // CONFAB_TIMING=1 only: read by the controller's dictation latency log.
+      if (latency.enabled) this.insertTiming = { clipboardSet: latency.now() };
       stage = 'recheck_target';
       const current = await this.field();
       if (current.status !== 'editable') return current;
@@ -638,6 +641,7 @@ class WindowsTextInput extends EventEmitter {
       this.ownKeysAt = Date.now();
       const pasted = this.api.paste();
       this.ownKeysAt = Date.now();
+      if (latency.enabled && this.insertTiming) this.insertTiming.pasteSent = latency.now();
       if (!pasted) return { status: 'uncertain', reason: 'input_incomplete' };
       // A box that can never be read back (an xterm.js terminal input): reading it again would always look like a failed
       // paste. Report the paste as done but unconfirmed: still the same box with focus kept and no keys pressed, the text
