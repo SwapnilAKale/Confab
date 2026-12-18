@@ -2,6 +2,21 @@
 
 What changed in each version of Confab, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the dates of each release's commit.
 
+## [1.3.1] - 2026-12-18
+
+### Added
+
+- **Optional latency log** for troubleshooting: set the environment variable `CONFAB_TIMING=1` before starting Confab and each dictation writes one line of stage timings (no dictated text) to `resident.log` in `%LOCALAPPDATA%\Confab\resident`. Off unless you set it.
+
+
+### Changed
+
+- **Faster paste after dictation:** the text is pasted as soon as it is recognized and you have let go of the hotkey, instead of always waiting at least 800 ms after you stop. When you haven't pressed a key since letting go, Confab also skips its short wait to check that you aren't typing. A typical dictation now lands about 0.6 s after you stop instead of about 1.2 s.
+- **Sharper status badge:** on displays scaled above 100% the badge near the pointer is drawn at the screen's own resolution instead of being stretched by Windows, so its text is crisp. Its font, size and position are unchanged.
+
+### Fixed
+
+- The status badge could turn into a black box with its text squeezed together after Confab had been running for a while. It now always shows as a rounded pill at the right size.
 ## [1.3.0] - 2026-12-16
 
 ### Added
