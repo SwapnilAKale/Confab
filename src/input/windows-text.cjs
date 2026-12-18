@@ -330,7 +330,8 @@ class WindowsTextInput extends EventEmitter {
     this.api.pollHotkeys();
     const keys = this.api.registerHotkeys(this.hotkeys);
     this.missing = Object.keys(this.hotkeys).filter((_, i) => !keys[i]);
-    if (this.missing.length) this.emit('hotkeys', { missing: this.missing.map(a => this.hotkeys[a].label), restored: [] });
+    if (this.missing.length)
+      this.emit('hotkeys', { missing: this.missing.map(a => this.hotkeys[a].label), restored: [] });
     return this.missing.length === 0;
   }
   // Retries shortcuts another process held. Returns the labels registered by this call.

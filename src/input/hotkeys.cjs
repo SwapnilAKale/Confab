@@ -13,7 +13,11 @@ const DEFAULT_TALKBACK = 'Ctrl+Shift+7',
   RESIDENT_ARM = 'off',
   RESIDENT_PROMPT = 'off';
 function parseHotkeys(overrides = {}, { talkback = false, prompt = false } = {}) {
-  const promptDefault = prompt ? (overrides?.arm === DEFAULT_PROMPT ? 'Ctrl+Shift+5' : DEFAULT_PROMPT) : RESIDENT_PROMPT;
+  const promptDefault = prompt
+    ? overrides?.arm === DEFAULT_PROMPT
+      ? 'Ctrl+Shift+5'
+      : DEFAULT_PROMPT
+    : RESIDENT_PROMPT;
   const defaults = talkback
     ? {
         ...DEFAULT_HOTKEYS,

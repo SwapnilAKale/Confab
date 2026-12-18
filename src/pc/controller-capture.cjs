@@ -170,12 +170,16 @@ class DictationCapture {
               this.metrics.promptsRefined++;
               if (Array.isArray(refined.warnings) && refined.warnings.length) promptWarnings = refined.warnings;
             } else if (!refined?.cancelled) {
-              this.failure('Prompt refinement failed (' + (refined?.error || 'unknown error') + '). Pasting raw dictation.');
+              this.failure(
+                'Prompt refinement failed (' + (refined?.error || 'unknown error') + '). Pasting raw dictation.'
+              );
             }
           } catch (error) {
             if (capture.timing) capture.timing.refineEnd = latency.now();
             if (this.closed || this.capture !== capture) return;
-            this.failure('Prompt refinement failed (' + (error?.message || 'unknown error') + '). Pasting raw dictation.');
+            this.failure(
+              'Prompt refinement failed (' + (error?.message || 'unknown error') + '). Pasting raw dictation.'
+            );
           } finally {
             capture.refineAbort = null;
           }

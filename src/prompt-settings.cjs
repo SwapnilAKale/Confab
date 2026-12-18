@@ -14,36 +14,32 @@ const PROVIDERS = Object.freeze({
     label: 'Not connected',
     needsKey: false,
     defaultBaseUrl: '',
-    defaultModel: '',
+    defaultModel: ''
   }),
   gemini: Object.freeze({
     id: 'gemini',
     label: 'Google Gemini',
     needsKey: true,
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    defaultModel: 'gemini-2.5-pro',
+    defaultModel: 'gemini-2.5-pro'
   }),
   openai: Object.freeze({
     id: 'openai',
     label: 'OpenAI',
     needsKey: true,
     defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4.1',
+    defaultModel: 'gpt-4.1'
   }),
   anthropic: Object.freeze({
     id: 'anthropic',
     label: 'Anthropic Claude',
     needsKey: true,
     defaultBaseUrl: 'https://api.anthropic.com/v1',
-    defaultModel: 'claude-sonnet-4-5',
-  }),
+    defaultModel: 'claude-sonnet-4-5'
+  })
 });
 
-const PROVIDER_LIST = Object.freeze([
-  PROVIDERS.gemini,
-  PROVIDERS.openai,
-  PROVIDERS.anthropic,
-]);
+const PROVIDER_LIST = Object.freeze([PROVIDERS.gemini, PROVIDERS.openai, PROVIDERS.anthropic]);
 
 const DEFAULTS = Object.freeze({
   enabled: false,
@@ -52,7 +48,7 @@ const DEFAULTS = Object.freeze({
   baseUrl: '',
   timeoutMs: 30000,
   extraInstructions: '',
-  reviewPass: false,
+  reviewPass: false
 });
 
 const AUTH_FILE = 'prompt-auth.json';
@@ -86,7 +82,7 @@ function getWindowsCredentialVault() {
   try {
     const k = require('koffi');
     const adv = k.load('advapi32.dll');
-    const fileTime = k.struct({low: 'uint32', high: 'uint32'});
+    const fileTime = k.struct({ low: 'uint32', high: 'uint32' });
     const credential = k.struct({
       Flags: 'uint32',
       Type: 'uint32',
@@ -99,10 +95,15 @@ function getWindowsCredentialVault() {
       AttributeCount: 'uint32',
       Attributes: 'void *',
       TargetAlias: 'str16',
-      UserName: 'str16',
+      UserName: 'str16'
     });
     const credWrite = adv.func('__stdcall', 'CredWriteW', 'int', [k.pointer(credential), 'uint32']);
-    const credRead = adv.func('__stdcall', 'CredReadW', 'int', ['str16', 'uint32', 'uint32', k.out(k.pointer(k.pointer(credential)))]);
+    const credRead = adv.func('__stdcall', 'CredReadW', 'int', [
+      'str16',
+      'uint32',
+      'uint32',
+      k.out(k.pointer(k.pointer(credential)))
+    ]);
     const credFree = adv.func('__stdcall', 'CredFree', 'void', ['void *']);
     const credDelete = adv.func('__stdcall', 'CredDeleteW', 'int', ['str16', 'uint32', 'uint32']);
     cachedWinVault = {
@@ -125,20 +126,23 @@ function getWindowsCredentialVault() {
       write(provider, apiKey) {
         try {
           const blob = Buffer.from(String(apiKey), 'utf8');
-          return !!credWrite({
-            Flags: 0,
-            Type: 1,
-            TargetName: CRED_PREFIX + provider,
-            Comment: 'Confab Prompt mode API key',
-            LastWritten: {low: 0, high: 0},
-            CredentialBlobSize: blob.length,
-            CredentialBlob: blob,
-            Persist: 2,
-            AttributeCount: 0,
-            Attributes: null,
-            TargetAlias: null,
-            UserName: 'Confab',
-          }, 0);
+          return !!credWrite(
+            {
+              Flags: 0,
+              Type: 1,
+              TargetName: CRED_PREFIX + provider,
+              Comment: 'Confab Prompt mode API key',
+              LastWritten: { low: 0, high: 0 },
+              CredentialBlobSize: blob.length,
+              CredentialBlob: blob,
+              Persist: 2,
+              AttributeCount: 0,
+              Attributes: null,
+              TargetAlias: null,
+              UserName: 'Confab'
+            },
+            0
+          );
         } catch {
           return false;
         }
@@ -149,7 +153,7 @@ function getWindowsCredentialVault() {
         } catch {
           return false;
         }
-      },
+      }
     };
   } catch {
     cachedWinVault = null;
@@ -167,7 +171,11 @@ function normalizeBaseUrl(raw, providerSpec) {
   const text = typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
   if (!text) return fallback;
   let parsed;
-  try { parsed = new URL(text); } catch { return fallback; }
+  try {
+    parsed = new URL(text);
+  } catch {
+    return fallback;
+  }
   if (parsed.username || parsed.password) return fallback;
   // Cloud providers always use HTTPS on their official host.
   if (parsed.protocol !== 'https:') return fallback;
@@ -182,18 +190,15 @@ function resolve(value) {
   const provider = Object.prototype.hasOwnProperty.call(PROVIDERS, rawProvider) ? rawProvider : DEFAULTS.provider;
   const spec = PROVIDERS[provider];
   const enabled = v.enabled === true && provider !== 'none';
-  const model = typeof v.model === 'string' && v.model.trim()
-    ? v.model.trim().slice(0, 160)
-    : spec.defaultModel;
+  const model = typeof v.model === 'string' && v.model.trim() ? v.model.trim().slice(0, 160) : spec.defaultModel;
   const baseUrl = normalizeBaseUrl(v.baseUrl, spec);
   const timeoutMs = Number.isFinite(v.timeoutMs)
     ? Math.min(TIMEOUT_RANGE[1], Math.max(TIMEOUT_RANGE[0], Math.round(v.timeoutMs)))
     : DEFAULTS.timeoutMs;
-  const extraInstructions = typeof v.extraInstructions === 'string'
-    ? v.extraInstructions.trim().slice(0, MAX_EXTRA_CHARS)
-    : '';
+  const extraInstructions =
+    typeof v.extraInstructions === 'string' ? v.extraInstructions.trim().slice(0, MAX_EXTRA_CHARS) : '';
   const reviewPass = v.reviewPass === true;
-  return {enabled, provider, model, baseUrl, timeoutMs, extraInstructions, reviewPass};
+  return { enabled, provider, model, baseUrl, timeoutMs, extraInstructions, reviewPass };
 }
 
 function isConfigured(settings, apiKey = '') {
@@ -217,28 +222,30 @@ function authFilePath(profileDir) {
 }
 
 function readAuthRaw(profileDir) {
-  if (!profileDir) return {map: {}, error: null};
+  if (!profileDir) return { map: {}, error: null };
   const file = authFilePath(profileDir);
   let text;
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (e) {
-    return {map: {}, error: e.code === 'ENOENT' ? null : (e.code || e.message || 'read_failed')};
+    return { map: {}, error: e.code === 'ENOENT' ? null : e.code || e.message || 'read_failed' };
   }
   try {
     const parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return {map: parsed, error: null};
-    return {map: {}, error: 'not_object'};
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return { map: parsed, error: null };
+    return { map: {}, error: 'not_object' };
   } catch {
-    return {map: {}, error: 'invalid_json'};
+    return { map: {}, error: 'invalid_json' };
   }
 }
 
 function saveAuthMapAtomic(profileDir, map) {
-  fs.mkdirSync(profileDir, {recursive: true});
+  fs.mkdirSync(profileDir, { recursive: true });
   const file = authFilePath(profileDir);
   if (Object.keys(map).length === 0) {
-    try { fs.unlinkSync(file); } catch {}
+    try {
+      fs.unlinkSync(file);
+    } catch {}
     return;
   }
   const text = JSON.stringify(map, null, 2) + '\n';
@@ -258,20 +265,22 @@ function saveAuthMapAtomic(profileDir, map) {
       } catch (e) {
         if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
         if (attempt >= 4) {
-          fs.writeFileSync(file, text, {mode: 0o600});
+          fs.writeFileSync(file, text, { mode: 0o600 });
           return;
         }
         pause(20);
       }
     }
   } finally {
-    try { fs.unlinkSync(temp); } catch {}
+    try {
+      fs.unlinkSync(temp);
+    } catch {}
   }
 }
 
 function readApiKey(profileDir, provider, options) {
   if (!profileDir || !provider || provider === 'none') return '';
-  const {map} = readAuthRaw(profileDir);
+  const { map } = readAuthRaw(profileDir);
   const val = map[provider];
   const fromFile = typeof val === 'string' ? val.trim() : '';
   if (fromFile) return fromFile;
@@ -281,8 +290,8 @@ function readApiKey(profileDir, provider, options) {
   const fromVault = String(vault.read(provider) || '').trim();
   if (fromVault) {
     try {
-      const {map: latest, error} = readAuthRaw(profileDir);
-      if (!error) saveAuthMapAtomic(profileDir, {...latest, [provider]: fromVault});
+      const { map: latest, error } = readAuthRaw(profileDir);
+      if (!error) saveAuthMapAtomic(profileDir, { ...latest, [provider]: fromVault });
     } catch {}
   }
   return fromVault;
@@ -294,29 +303,35 @@ function hasApiKey(profileDir, provider, options) {
 
 function writeApiKey(profileDir, provider, apiKey, options) {
   if (!profileDir || !provider || provider === 'none') return;
-  fs.mkdirSync(profileDir, {recursive: true});
-  const {map, error} = readAuthRaw(profileDir);
+  fs.mkdirSync(profileDir, { recursive: true });
+  const { map, error } = readAuthRaw(profileDir);
   if (error) {
     try {
       fs.copyFileSync(authFilePath(profileDir), path.join(profileDir, DAMAGED_AUTH_FILE));
     } catch {}
   }
-  const next = {...map};
+  const next = { ...map };
   const clean = typeof apiKey === 'string' ? apiKey.trim() : '';
   const vault = resolveVault(profileDir, options);
   if (clean) {
     next[provider] = clean;
     saveAuthMapAtomic(profileDir, next);
-    try { vault?.write(provider, clean); } catch {}
+    try {
+      vault?.write(provider, clean);
+    } catch {}
   } else {
     delete next[provider];
     saveAuthMapAtomic(profileDir, next);
-    try { vault?.remove(provider); } catch {}
+    try {
+      vault?.remove(provider);
+    } catch {}
   }
 }
 
 function sanitizeError(message, secrets = []) {
-  let out = String(message || 'Prompt refinement failed.').replace(/\s+/g, ' ').trim();
+  let out = String(message || 'Prompt refinement failed.')
+    .replace(/\s+/g, ' ')
+    .trim();
   for (const s of secrets) {
     const clean = typeof s === 'string' ? s.trim() : '';
     if (clean.length >= 6) out = out.split(clean).join('[redacted]');
@@ -339,9 +354,10 @@ function formatNetworkError(error, cfg = {}, secrets = []) {
   if (code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ECONNRESET') {
     return `Connection to ${label} timed out or reset. Check that it is reachable and try again.`;
   }
-  const detail = cause?.message && error?.message === 'fetch failed'
-    ? `${error.message} (${cause.message})`
-    : (error?.message || String(error));
+  const detail =
+    cause?.message && error?.message === 'fetch failed'
+      ? `${error.message} (${cause.message})`
+      : error?.message || String(error);
   return sanitizeError(detail, secrets);
 }
 
@@ -363,5 +379,5 @@ module.exports = {
   hasApiKey,
   writeApiKey,
   sanitizeError,
-  formatNetworkError,
+  formatNetworkError
 };

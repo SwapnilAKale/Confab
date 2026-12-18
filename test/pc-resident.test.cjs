@@ -244,7 +244,8 @@ test(
     assert.equal(state.paused, true);
     await app.control('pause');
     assert.equal(state.paused, false);
-    for (const action of ['vocabulary', 'agents', 'diagnose', 'uninstall', 'voice', 'prompt']) await app.control(action);
+    for (const action of ['vocabulary', 'agents', 'diagnose', 'uninstall', 'voice', 'prompt'])
+      await app.control(action);
     assert.deepEqual(
       state.dialogs,
       ['vocabulary', 'agents', 'diagnose', 'uninstall', 'voice', 'prompt'],
