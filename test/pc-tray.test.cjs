@@ -2,6 +2,52 @@
 const { test } = require('node:test'),
   assert = require('node:assert/strict');
 test(
+  'the status badge handles its own window messages, so Windows never marks it not responding',
+  { skip: process.platform !== 'win32' },
+  t => {
+    const k = require('koffi'),
+      u = k.load('user32.dll');
+    const post = u.func('int __stdcall PostMessageW(void *window, uint32 message, uintptr_t wp, intptr_t lp)');
+    const waiting = u.func('uint32 __stdcall GetQueueStatus(uint32 flags)');
+    const { Badge } = require('../src/pc/windows-badge-native.cjs');
+    const badge = new Badge();
+    t.after(() => badge.close());
+    badge.pump();
+    assert.equal(post(badge.window, 0, 0, 0), 1);
+    // GetQueueStatus: the high word lists the kinds of message in the queue now; 0x8 is QS_POSTMESSAGE.
+    assert.notEqual((waiting(0x8) >>> 16) & 0x8, 0, 'a posted message waits for the badge');
+    badge.pump();
+    assert.equal((waiting(0x8) >>> 16) & 0x8, 0, 'pump() handled it; left waiting 5 s, Windows would ghost the badge');
+    const worker = require('node:fs').readFileSync(require.resolve('../src/pc/windows-tray-worker.cjs'), 'utf8');
+    assert.match(worker, /badge\?\.pump\(\)/, 'the tray thread pumps the badge on every poll');
+  }
+);
+test('the status badge keeps its 96-DPI size at every display scale; only the stretching is gone', () => {
+  const { metrics } = require('../src/pc/windows-badge-native.cjs');
+  // The sizes the badge has always had at 96 DPI: 12 px text, 8 px side padding, at least 20 px high, 18 px right and
+  // 22 px below the pointer, 8 px gap when flipped.
+  assert.deepEqual(metrics(1, { cx: 69, cy: 15 }), { font: 12, w: 85, h: 21, right: 18, below: 22, gap: 8 });
+  // At 125% the badge is as large as Windows' stretched 96-DPI badge was (85 x 21 -> 106 x 26), with 15 px text.
+  assert.deepEqual(metrics(1.25, { cx: 69, cy: 15 }), { font: 15, w: 106, h: 26, right: 23, below: 28, gap: 10 });
+  assert.deepEqual(metrics(2, { cx: 237, cy: 15 }), { font: 24, w: 506, h: 42, right: 36, below: 44, gap: 16 });
+});
+test(
+  'the status badge is drawn at the screen DPI with the size its 96-DPI measure gives',
+  { skip: process.platform !== 'win32' },
+  t => {
+    const { Badge, metrics } = require('../src/pc/windows-badge-native.cjs');
+    const badge = new Badge();
+    t.after(() => badge.close());
+    badge.set({ name: 'recording' });
+    assert.equal(typeof badge.dpiAware, 'boolean');
+    assert.ok(badge.scale >= 1);
+    const at96 = metrics(1, { cx: 0, cy: 0 });
+    assert.ok(badge.w > at96.w && badge.h >= Math.round(20 * badge.scale), 'sized for the label at the screen scale');
+    badge.set({ name: 'failed', reason: 'No speech was recognized' });
+    assert.ok(badge.w > 200 * badge.scale, 'a longer label gets a wider badge');
+  }
+);
+test(
   'tray receives direct shell callbacks and posted callbacks through the same window procedure',
   { skip: process.platform !== 'win32' },
   t => {

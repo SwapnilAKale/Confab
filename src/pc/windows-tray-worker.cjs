@@ -17,6 +17,7 @@ try {
 const poll = setInterval(() => {
   tray.pump();
   try {
+    badge?.pump();
     badge?.tick();
   } catch {}
 }, 20);
