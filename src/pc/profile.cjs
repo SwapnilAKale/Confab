@@ -61,8 +61,14 @@ function settings(dir = profileDir()) {
   const hotkeys =
     value.hotkeys && typeof value.hotkeys === 'object' && !Array.isArray(value.hotkeys) ? value.hotkeys : undefined;
   const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  const languageSettings = require('../language-settings.cjs');
+  const language = languageSettings.resolve(value.language);
   const ttsSource = { ...obj(value.speech), ...obj(value.tts) };
+  if (!ttsSource.voice && language !== languageSettings.DEFAULT_LANGUAGE) {
+    ttsSource.voice = languageSettings.defaultVoice(language);
+  }
   return {
+    language,
     readMode,
     readAloud: readMode !== 'off',
     badge: value.badge !== false,

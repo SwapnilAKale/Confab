@@ -391,9 +391,7 @@ function compileUserRules(replacements) {
   const entries = Object.entries(replacements || {}).sort((a, b) => b[0].length - a[0].length);
   return entries.map(([from, to]) => {
     const pattern = from.split(/\s+/).map(escapeRegExp).join('\\s+');
-    const lead = /^\w/.test(from) ? '\\b' : '(?<!\\w)';
-    const trail = /\w$/.test(from) ? '\\b' : '(?!\\w)';
-    return [new RegExp(lead + pattern + trail, 'gi'), () => to];
+    return [new RegExp('(?<![\\p{L}\\p{N}_])' + pattern + '(?![\\p{L}\\p{N}_])', 'giu'), () => to];
   });
 }
 

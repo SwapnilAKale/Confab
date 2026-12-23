@@ -26,6 +26,8 @@ const {
 const { createReplyRouter } = require('./resident-replies.cjs');
 const ttsSettings = require('../tts-settings.cjs');
 const promptSettings = require('../prompt-settings.cjs');
+const languageSettings = require('../language-settings.cjs');
+const models = require('../setup/models.cjs');
 const { refinePrompt } = require('./prompt-refiner.cjs');
 const VERSION = require('../../package.json').version;
 const MODE_ACTIONS = { 'mode:talkback': 'talkback', 'mode:off': 'off' };
@@ -81,6 +83,16 @@ async function run(
     updates,
     checkingUpdate = false,
     updating = false;
+  function checkInstalledLanguages() {
+    try {
+      const out = {};
+      for (const l of languageSettings.LANGUAGES) out[l.id] = models.checkLanguage(root, l.id).installed;
+      return out;
+    } catch {
+      return Object.fromEntries(languageSettings.LANGUAGES.map(l => [l.id, !l.optional]));
+    }
+  }
+  let languagesInstalled = checkInstalledLanguages();
   // Talk-back: replies are spoken only for the turn sent with talk-back dictation (mode 'talkback'),
   // or never (mode 'off'). Prompt text stays in this gate's memory.
   // The cap clearing a forgotten talk-back is logged (no text), so a silent reply can be explained.
@@ -150,6 +162,8 @@ async function run(
       settingsError: settingsError || null,
       readMode: gate.mode,
       readAloud: gate.mode !== 'off',
+      language: settings.language,
+      languagesInstalled,
       tts: settings.tts,
       prompt: settings.prompt,
       badge: settings.badge,
@@ -175,8 +189,30 @@ async function run(
   // Spoken length: the opening (spokenSentences/spokenChars) by default; the whole reply when fullReply is on.
   function spokenLimits() {
     return settings.fullReply
-      ? { sentences: 0, chars: 0, dateOrder: settings.dateOrder }
-      : { sentences: settings.spokenSentences, chars: settings.spokenChars, dateOrder: settings.dateOrder };
+      ? { sentences: 0, chars: 0, dateOrder: settings.dateOrder, language: settings.language }
+      : {
+          sentences: settings.spokenSentences,
+          chars: settings.spokenChars,
+          dateOrder: settings.dateOrder,
+          language: settings.language
+        };
+  }
+  function applyLanguage(langId, { tts: incomingTts } = {}) {
+    const lang = languageSettings.resolve(langId);
+    const currentTts = latestTts();
+    const voice =
+      incomingTts?.voice && languageSettings.isVoiceForLanguage(incomingTts.voice, lang)
+        ? incomingTts.voice
+        : languageSettings.preferredVoiceForLanguage(lang, currentTts.voice);
+    const nextTts = ttsSettings.resolve({ ...currentTts, ...(incomingTts || {}), voice });
+    const langChanged = lang !== settings.language;
+    const ttsChanged = JSON.stringify(nextTts) !== JSON.stringify(settings.tts);
+    settings.language = lang;
+    settings.tts = nextTts;
+    if (controller) controller.spoken = spokenLimits();
+    if (ttsChanged) engine?.setTts?.(settings.tts);
+    if (langChanged) engine?.reload?.();
+    return { langChanged, ttsChanged };
   }
   function setMode(mode) {
     gate.setMode(mode);
@@ -249,7 +285,15 @@ async function run(
               ? syncTts
               : action === 'prompt'
                 ? syncPrompt
-                : undefined
+                : action === 'language'
+                  ? () => {
+                      if (closing) return;
+                      languagesInstalled = checkInstalledLanguages();
+                      const latest = profileApi.settings(profile);
+                      applyLanguage(latest.language, { tts: latest.tts });
+                      tray.update(state());
+                    }
+                  : undefined
       });
       return;
     }
@@ -342,6 +386,26 @@ async function run(
       settings.speakerMode = !settings.speakerMode;
       controller.setSpeakerMode(settings.speakerMode);
       changed = 'speakerMode';
+    } else if (action.startsWith('language:')) {
+      const target = languageSettings.resolve(action.slice(9));
+      languagesInstalled = checkInstalledLanguages();
+      if (!languagesInstalled[target]) {
+        dialog(root, 'language', {
+          profile,
+          onExit: () => {
+            if (closing) return;
+            languagesInstalled = checkInstalledLanguages();
+            const latest = profileApi.settings(profile);
+            applyLanguage(latest.language, { tts: latest.tts });
+            tray.update(state());
+          }
+        });
+        tray.update({ ...state() });
+        return;
+      }
+      const { langChanged, ttsChanged } = applyLanguage(target);
+      if (langChanged || ttsChanged) persist('language', 'tts');
+      if (langChanged) tray.info?.('Switched language to ' + languageSettings.label(target) + '.');
     } else if (action.startsWith('voice:')) {
       settings.tts = ttsSettings.resolve({ ...latestTts(), voice: action.slice(6) });
       engine.setTts?.(settings.tts);
@@ -548,7 +612,9 @@ async function run(
     };
     server = http.createServer(async (req, res) => {
       // Reject browser requests before authentication. No CORS and no browser endpoints.
-      const route = ['/health', '/event', '/requests', '/tts-preview', '/tts-settings'].includes(req.url)
+      const route = ['/health', '/event', '/requests', '/tts-preview', '/tts-settings', '/language-settings'].includes(
+        req.url
+      )
         ? req.url
         : 'other';
       if (req.headers.origin !== undefined || req.headers['sec-fetch-site'] !== undefined || req.method === 'OPTIONS') {
@@ -577,7 +643,10 @@ async function run(
           .end(JSON.stringify({ requests: recent }));
         return;
       }
-      if (req.method === 'POST' && (req.url === '/tts-preview' || req.url === '/tts-settings')) {
+      if (
+        req.method === 'POST' &&
+        (req.url === '/tts-preview' || req.url === '/tts-settings' || req.url === '/language-settings')
+      ) {
         try {
           req.setEncoding('utf8');
           let body = '';
@@ -594,6 +663,47 @@ async function run(
             }
           }
           if (!data || typeof data !== 'object' || Array.isArray(data)) throw invalid('invalid_request');
+          if (req.url === '/language-settings') {
+            if (data.forceUnload === true) {
+              const busy =
+                !!controller?.capture ||
+                controller?.pendingReplies > 0 ||
+                engine?.active > 0 ||
+                engine?.loading ||
+                engine?.loadingParts?.size > 0;
+              if (busy) {
+                res
+                  .writeHead(409, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+                  .end(JSON.stringify({ ok: false, reason: 'busy' }));
+                return;
+              }
+            }
+            if (data.refreshOnly === true) {
+              if (data.forceUnload === true) engine?.reload?.();
+              languagesInstalled = checkInstalledLanguages();
+              tray.update({ ...state() });
+              res
+                .writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+                .end(JSON.stringify({ ok: true, language: settings.language, languagesInstalled }));
+              return;
+            }
+            const target = languageSettings.resolve(data.language);
+            languagesInstalled = checkInstalledLanguages();
+            if (!languagesInstalled[target]) {
+              res
+                .writeHead(409, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+                .end(JSON.stringify({ ok: false, reason: 'models_missing', language: target }));
+              return;
+            }
+            applyLanguage(target, { tts: data.tts });
+            if (data.forceUnload === true) engine?.reload?.();
+            persist('language', 'tts');
+            tray.update({ ...state() });
+            res
+              .writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+              .end(JSON.stringify({ ok: true, language: settings.language, tts: settings.tts }));
+            return;
+          }
           if (req.url === '/tts-settings') {
             settings.tts = ttsSettings.resolve({ ...latestTts(), ...data });
             engine.setTts?.(settings.tts);

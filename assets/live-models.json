@@ -2030,6 +2030,176 @@
      "sha256": "f38c3321ceffbc9e95103480ad38cc3f52e7e1bde2bcee7cd9355d0b9138ac0c"
     }
    ]
+  },
+  {
+   "name": "Parakeet TDT 0.6B v3, int8 (sherpa-onnx export)",
+   "use": "optional multilingual European speech recognition (25 languages, shared across non-English European languages such as Portuguese + English code-switching), src/recognition-engine.cjs via src/parakeet.cjs",
+   "path": "assets/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+   "optional": true,
+   "pack": "parakeet-tdt-v3",
+   "version": "parakeet-tdt-0.6b-v3, sherpa-onnx int8 export (release tag asr-models)",
+   "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+   "upstreamModel": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
+   "license": "CC-BY-4.0",
+   "totalBytes": 671669639,
+   "download": {
+    "base": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0/",
+    "extra": {
+     "ATTRIBUTION.md": "repo:assets/notices/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/ATTRIBUTION.md",
+     "LICENSE-CC-BY-4.0.txt": "repo:assets/notices/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/LICENSE-CC-BY-4.0.txt",
+     "MODEL_CARD.md": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/raw/541d1f99c6b0c3cd0b11a95167540bb8edefd82b/README.md"
+    }
+   },
+   "watch": {
+    "since": "2026-12-23",
+    "huggingface": [
+     {
+      "author": "csukuangfj",
+      "search": "parakeet"
+     }
+    ]
+   },
+   "upstreamCheck": [
+    "2026-12-23: all 4 model files (encoder, decoder, joiner, tokens) pinned to revision 47ae16f (2026-12-14) of csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8, the sherpa-onnx maintainer's Hugging Face copy",
+    "ATTRIBUTION.md is written by this project and kept in assets/notices/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+    "LICENSE-CC-BY-4.0.txt is https://creativecommons.org/licenses/by/4.0/legalcode.txt, kept in assets/notices/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8 so a change to that page cannot break setup",
+    "MODEL_CARD.md matches the model card (README.md) of nvidia/parakeet-tdt-0.6b-v3 at revision 541d1f9"
+   ],
+   "files": [
+    {
+     "path": "ATTRIBUTION.md",
+     "size": 703,
+     "sha256": "6eb554eea35156d88f2264157dc2f31467e70a41f8a1417278d1403985fe69a1"
+    },
+    {
+     "path": "LICENSE-CC-BY-4.0.txt",
+     "size": 18657,
+     "sha256": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411"
+    },
+    {
+     "path": "MODEL_CARD.md",
+     "size": 42888,
+     "sha256": "7a4306a43f395e3a716e77f1d81c03db18a0a355d7b566bb1d6307213ba0302b"
+    },
+    {
+     "path": "decoder.int8.onnx",
+     "size": 11845274,
+     "sha256": "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"
+    },
+    {
+     "path": "encoder.int8.onnx",
+     "size": 653312901,
+     "sha256": "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8"
+    },
+    {
+     "path": "joiner.int8.onnx",
+     "size": 6355277,
+     "sha256": "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"
+    },
+    {
+     "path": "tokens.txt",
+     "size": 93939,
+     "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"
+    }
+   ]
+  },
+  {
+   "name": "Piper pt_BR-faber-medium (sherpa-onnx export)",
+   "use": "optional Brazilian Portuguese speech synthesis, src/speech.cjs createTTS (shares espeak-ng-data from vits-piper-en_US-ljspeech-high)",
+   "path": "assets/models/vits-piper-pt_BR-faber-medium",
+   "optional": true,
+   "pack": "pt-tts",
+   "version": "piper pt_BR-faber-medium, sherpa-onnx export (release tag tts-models)",
+   "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-faber-medium.tar.bz2",
+   "upstreamModel": "https://huggingface.co/rhasspy/piper-voices/tree/main/pt/pt_BR/faber/medium",
+   "license": "Public Domain (CC0, NabuCasa voice-datasets, see MODEL_CARD in the folder)",
+   "totalBytes": 63207468,
+   "download": {
+    "base": "https://huggingface.co/csukuangfj/vits-piper-pt_BR-faber-medium/resolve/4f385076a8f9d5bc7b4cd9fea4dc77e6e8ca8167/"
+   },
+   "watch": {
+    "since": "2026-12-23",
+    "huggingface": [
+     {
+      "author": "csukuangfj",
+      "search": "vits-piper-pt_BR-faber-medium"
+     }
+    ]
+   },
+   "upstreamCheck": [
+    "2026-12-23: all 4 model files pinned to revision 4f38507 (2024-12-24) of csukuangfj/vits-piper-pt_BR-faber-medium, the sherpa-onnx maintainer's Hugging Face copy; all 355 espeak-ng-data files (including pt_dict and lang/roa/pt-BR) match vits-piper-en_US-ljspeech-high and are shared at runtime"
+   ],
+   "files": [
+    {
+     "path": "MODEL_CARD",
+     "size": 278,
+     "sha256": "624fc8c611d29643ba30c0c1a1a0167d8dc1341cd2514ae0a0085bfed2b4741d"
+    },
+    {
+     "path": "pt_BR-faber-medium.onnx",
+     "size": 63201428,
+     "sha256": "39fb6b580d6d40a3230b7a9d0851d282074537b9694892b5b3cd90ff87c6cbb3"
+    },
+    {
+     "path": "pt_BR-faber-medium.onnx.json",
+     "size": 4855,
+     "sha256": "7e694de195ae3fc36dd732c445eb04fb49b649854893cb5506b978f0d50a1d6f"
+    },
+    {
+     "path": "tokens.txt",
+     "size": 907,
+     "sha256": "2619c1a9de1bcf928162f40c583caf39368cfd6b2340c7bcad51dc634411ec36"
+    }
+   ]
+  },
+  {
+   "name": "Piper pt_PT-tugao-medium (sherpa-onnx export)",
+   "use": "optional European Portuguese speech synthesis, src/speech.cjs createTTS (shares espeak-ng-data from vits-piper-en_US-ljspeech-high)",
+   "path": "assets/models/vits-piper-pt_PT-tugao-medium",
+   "optional": true,
+   "pack": "pt-tts",
+   "version": "piper pt_PT-tugao-medium, sherpa-onnx export (release tag tts-models)",
+   "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_PT-tugao-medium.tar.bz2",
+   "upstreamModel": "https://huggingface.co/rhasspy/piper-voices/tree/main/pt/pt_PT/tugao/medium",
+   "license": "Public Domain (CC0, NabuCasa voice-datasets, see MODEL_CARD in the folder)",
+   "totalBytes": 63207686,
+   "download": {
+    "base": "https://huggingface.co/csukuangfj/vits-piper-pt_PT-tugao-medium/resolve/612042d3d5a504d6c65080b1b2b2f7981b831954/"
+   },
+   "watch": {
+    "since": "2026-12-23",
+    "huggingface": [
+     {
+      "author": "csukuangfj",
+      "search": "vits-piper-pt_PT-tugao-medium"
+     }
+    ]
+   },
+   "upstreamCheck": [
+    "2026-12-23: all 4 model files pinned to revision 612042d (2024-12-24) of csukuangfj/vits-piper-pt_PT-tugao-medium, the sherpa-onnx maintainer's Hugging Face copy; all 355 espeak-ng-data files (including pt_dict and lang/roa/pt) match vits-piper-en_US-ljspeech-high and are shared at runtime"
+   ],
+   "files": [
+    {
+     "path": "MODEL_CARD",
+     "size": 281,
+     "sha256": "be4147c348e619f986a499b758bc24216e58d45ce53e7fb394ec44e546ed6f3d"
+    },
+    {
+     "path": "pt_PT-tugao-medium.onnx",
+     "size": 63201425,
+     "sha256": "0d922da6f6fd87f981bb05fa8f698a1af6fc5c9366c212cdeb36a0f04c3c056d"
+    },
+    {
+     "path": "pt_PT-tugao-medium.onnx.json",
+     "size": 5026,
+     "sha256": "fe0918dfc0f1a89264a6eea4afe8e95d8e9fed3cc6c81b5c2f87fcb2b50c7320"
+    },
+    {
+     "path": "tokens.txt",
+     "size": 954,
+     "sha256": "620e1aecf1a68fea3ba5850d137b0138fa2037c9b372dad13b95a2a215d0849a"
+    }
+   ]
   }
  ],
  "retired": [

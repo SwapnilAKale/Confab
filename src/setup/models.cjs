@@ -8,10 +8,23 @@ const fs = require('node:fs'),
   { spawnSync } = require('node:child_process');
 const { Readable } = require('node:stream'),
   { pipeline } = require('node:stream/promises');
+const languageSettings = require('../language-settings.cjs');
 const STAMP = 'models-verified.json';
 
 function manifest(root) {
   return JSON.parse(fs.readFileSync(path.join(root, 'assets', 'live-models.json'), 'utf8'));
+}
+function selectPieces(root, { includeOptional = false, includeLanguages = [], onlyPaths = null } = {}) {
+  const all = manifest(root).pieces || [];
+  if (Array.isArray(onlyPaths)) {
+    const wanted = new Set(onlyPaths);
+    return all.filter(p => wanted.has(p.path));
+  }
+  const extraPaths = new Set();
+  for (const lang of Array.isArray(includeLanguages) ? includeLanguages : includeLanguages ? [includeLanguages] : []) {
+    for (const p of languageSettings.modelPieces(lang)) extraPaths.add(p);
+  }
+  return all.filter(p => !p.optional || includeOptional || extraPaths.has(p.path));
 }
 function sha256File(file) {
   const hash = crypto.createHash('sha256'),
@@ -65,18 +78,98 @@ function checkPiece(root, piece, { full = false, stamp = readStamp(root) } = {})
   }
   return { ok: !missing.length && !bad.length, missing, bad };
 }
-function check(root, { full = false } = {}) {
+function check(root, { full = false, includeOptional = false, includeLanguages = [], onlyPaths = null } = {}) {
   const stamp = readStamp(root),
-    result = manifest(root).pieces.map(piece => ({
-      name: piece.name,
-      path: piece.path,
-      bytes: piece.totalBytes,
-      ...checkPiece(root, piece, { full, stamp })
-    }));
+    pieces = selectPieces(root, { includeOptional, includeLanguages, onlyPaths }),
+    result = pieces.map(piece => {
+      const state = checkPiece(root, piece, { full, stamp });
+      let missingBytes = 0;
+      if (!state.ok) {
+        const need = new Set([...state.missing, ...state.bad]);
+        for (const f of piece.files) if (need.has(f.path)) missingBytes += f.size;
+      }
+      return {
+        name: piece.name,
+        path: piece.path,
+        bytes: piece.totalBytes,
+        missingBytes,
+        optional: piece.optional === true,
+        ...(piece.pack ? { pack: piece.pack } : {}),
+        ...state
+      };
+    });
   try {
     writeStamp(root, stamp);
   } catch {}
   return result;
+}
+function dirSize(dir) {
+  let total = 0;
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) total += dirSize(full);
+      else if (entry.isFile()) {
+        try {
+          total += fs.statSync(full).size;
+        } catch {}
+      }
+    }
+  } catch {}
+  return total;
+}
+function removableLanguagePieces(root, langId) {
+  const lang = languageSettings.resolve(langId);
+  const spec = languageSettings.spec(lang);
+  if (!spec.optional) return { removable: [], keptShared: [], removableBytes: 0, hasFiles: false };
+  const all = manifest(root).pieces || [];
+  const byPath = new Map(all.map(p => [p.path, p]));
+  const inUseByOther = new Set();
+  for (const other of languageSettings.LANGUAGES) {
+    if (other.id === lang || !other.optional) continue;
+    // Another optional language is considered present on disk if any of its dedicated TTS folders exist.
+    const otherPresent = (other.ttsPieces || []).some(p => fs.existsSync(path.join(root, p)));
+    if (otherPresent) {
+      for (const p of languageSettings.modelPieces(other.id)) inUseByOther.add(p);
+    }
+  }
+  const removable = [],
+    keptShared = [];
+  let removableBytes = 0,
+    hasFiles = false;
+  for (const p of languageSettings.modelPieces(lang)) {
+    const piece = byPath.get(p);
+    if (!piece || !piece.optional) continue;
+    const exists = fs.existsSync(path.join(root, p));
+    if (inUseByOther.has(p)) {
+      if (exists) keptShared.push(p);
+      continue;
+    }
+    if (exists) {
+      hasFiles = true;
+      removable.push(p);
+      removableBytes += dirSize(path.join(root, p)) || piece.totalBytes || 0;
+    }
+  }
+  return { removable, keptShared, removableBytes, hasFiles };
+}
+function checkLanguage(root, langId, { full = false } = {}) {
+  const lang = languageSettings.resolve(langId);
+  const pieces = check(root, { full, onlyPaths: languageSettings.modelPieces(lang) });
+  const totalBytes = pieces.reduce((sum, p) => sum + (p.bytes || 0), 0);
+  const missingBytes = pieces.reduce((sum, p) => sum + (p.missingBytes || 0), 0);
+  const missingCount = pieces.reduce((sum, p) => sum + p.missing.length + p.bad.length, 0);
+  const { removableBytes, hasFiles } = removableLanguagePieces(root, lang);
+  return {
+    language: lang,
+    installed: pieces.length > 0 && pieces.every(p => p.ok),
+    hasFiles,
+    totalBytes,
+    missingBytes,
+    removableBytes,
+    missingCount,
+    pieces
+  };
 }
 const mb = n => (n / 1048576).toFixed(0) + ' MB';
 // Download url to dest, resuming dest.part. Checks the final size and SHA-256 when given; a mismatch deletes the
@@ -279,10 +372,18 @@ function removeRetired(root, { log = () => {} } = {}) {
 }
 async function ensure(
   root,
-  { downloads = path.join(root, '..', 'downloads'), progress = () => {}, log = () => {}, full = false } = {}
+  {
+    downloads = path.join(root, '..', 'downloads'),
+    progress = () => {},
+    log = () => {},
+    full = false,
+    includeOptional = false,
+    includeLanguages = [],
+    onlyPaths = null
+  } = {}
 ) {
   removeRetired(root, { log });
-  const pieces = manifest(root).pieces,
+  const pieces = selectPieces(root, { includeOptional, includeLanguages, onlyPaths }),
     stamp = readStamp(root),
     report = [];
   for (const piece of pieces) {
@@ -294,11 +395,16 @@ async function ensure(
       continue;
     }
     const count = state.missing.length + state.bad.length;
+    const sampleUrl =
+      piece.download?.archive?.url ||
+      piece.download?.base ||
+      Object.values(piece.download?.extra || {}).find(u => typeof u === 'string' && /^https?:\/\//i.test(u)) ||
+      piece.source;
     log(
       '  ' +
         (state.missing.length === piece.files.length ? 'Not downloaded yet' : count + ' file(s) missing or damaged') +
         '. Downloading from ' +
-        new URL(piece.download?.archive?.url || piece.download?.base || piece.source).host +
+        (sampleUrl ? new URL(sampleUrl).host : 'source') +
         ' ...'
     );
     await fetchPiece(root, piece, state, { downloads, progress, log });
@@ -323,4 +429,53 @@ async function ensure(
   } catch {}
   return report;
 }
-module.exports = { manifest, check, checkPiece, ensure, removeRetired, download, extract, sha256File };
+async function ensureLanguage(root, langId, options = {}) {
+  const lang = languageSettings.resolve(langId);
+  return ensure(root, { ...options, onlyPaths: languageSettings.modelPieces(lang) });
+}
+function removeLanguage(root, langId, { downloads = path.join(root, '..', 'downloads') } = {}) {
+  const lang = languageSettings.resolve(langId);
+  const spec = languageSettings.spec(lang);
+  if (!spec.optional) throw Error('Cannot remove the default language (' + spec.name + ').');
+  const { removable, keptShared } = removableLanguagePieces(root, lang);
+  const removed = [];
+  let freedBytes = 0;
+  for (const rel of removable) {
+    const dir = path.join(root, rel);
+    if (!fs.existsSync(dir)) continue;
+    const bytes = dirSize(dir);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removed.push(rel);
+    freedBytes += bytes;
+    // Also clean any leftover partial download staging folder for this piece.
+    const dlDir = path.join(downloads, path.basename(rel));
+    try {
+      if (fs.existsSync(dlDir)) fs.rmSync(dlDir, { recursive: true, force: true });
+    } catch {}
+  }
+  if (removed.length) {
+    const stamp = readStamp(root);
+    for (const key of Object.keys(stamp)) {
+      if (removed.some(p => key.startsWith(p + '/'))) delete stamp[key];
+    }
+    try {
+      writeStamp(root, stamp);
+    } catch {}
+  }
+  return { ok: true, language: lang, removed, keptShared, freedBytes };
+}
+module.exports = {
+  manifest,
+  selectPieces,
+  check,
+  checkPiece,
+  checkLanguage,
+  removableLanguagePieces,
+  ensure,
+  ensureLanguage,
+  removeLanguage,
+  removeRetired,
+  download,
+  extract,
+  sha256File
+};

@@ -7,7 +7,8 @@ const fs = require('node:fs'),
 const profileApi = require('../pc/profile.cjs'),
   client = require('../pc/client.cjs'),
   models = require('./models.cjs'),
-  agents = require('./agents.cjs');
+  agents = require('./agents.cjs'),
+  languageSettings = require('../language-settings.cjs');
 const hooks = require('../adapters/hooks/install.cjs');
 const ROOT = path.resolve(__dirname, '..', '..');
 const REPAIR = 'Run setup again to repair it: in PowerShell, run & "$env:LOCALAPPDATA\\Confab\\app\\setup.cmd"';
@@ -71,10 +72,16 @@ function loadFaceTracker(root) {
 async function run({ root = ROOT, profile = profileApi.profileDir(), full = false } = {}) {
   const checks = [],
     add = c => checks.push(c);
-  // Models
+  const activeLang = languageSettings.resolve(profileApi.settings(profile).language);
+  // Models: check all required pieces plus any optional pieces needed by the active language or already on disk.
   let pieces;
   try {
-    pieces = models.check(root, { full });
+    const manifest = models.manifest(root);
+    const activePaths = new Set(languageSettings.modelPieces(activeLang));
+    const wantedPaths = manifest.pieces
+      .filter(p => !p.optional || activePaths.has(p.path) || fs.existsSync(path.join(root, p.path)))
+      .map(p => p.path);
+    pieces = models.check(root, { full, onlyPaths: wantedPaths });
   } catch (e) {
     pieces = null;
     add({ area: 'Models', ok: false, text: 'Could not read assets/live-models.json: ' + e.message, fix: REPAIR });
@@ -92,7 +99,10 @@ async function run({ root = ROOT, profile = profileApi.profileDir(), full = fals
           (p.missing.length && p.bad.length ? ', ' : '') +
           (p.bad.length ? p.bad.length + ' file(s) damaged (wrong size or checksum)' : '') +
           '.',
-        fix: 'Run setup again; it downloads only what is missing or damaged.'
+        fix: p.optional
+          ? 'Open Language > Manage languages from the tray menu to download it, or run: node scripts/models.cjs fetch --language ' +
+            activeLang
+          : 'Run setup again; it downloads only what is missing or damaged.'
       });
   }
   if (pieces && pieces.find(p => /Silero/i.test(p.name))?.ok) {
@@ -171,6 +181,19 @@ async function run({ root = ROOT, profile = profileApi.profileDir(), full = fals
       area: 'Service',
       ok: true,
       text: 'Running (version ' + health.version + ', process ' + health.pid + '). Models ' + health.models + '.'
+    });
+    const liveLang = languageSettings.resolve(health.language || activeLang);
+    add({
+      area: 'Service',
+      ok: true,
+      text:
+        'Language: ' +
+        languageSettings.label(liveLang) +
+        ' (' +
+        languageSettings.asrVariant(liveLang) +
+        ', voice ' +
+        (health.tts?.voice || languageSettings.defaultVoice(liveLang)) +
+        ').'
     });
     if (health.normalizerError)
       add({

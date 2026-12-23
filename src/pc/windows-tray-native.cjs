@@ -103,10 +103,17 @@ const MODES = [
 ];
 const ttsSettings = require('../tts-settings.cjs');
 const promptSettings = require('../prompt-settings.cjs');
+const languageSettings = require('../language-settings.cjs');
 const SPEED_ITEMS = ttsSettings.SPEEDS.map((speed, i) => ({
   menuId: 200 + i,
   speed,
   label: ttsSettings.speedLabel(speed)
+}));
+const LANGUAGE_ITEMS = languageSettings.LANGUAGES.map((lang, i) => ({
+  menuId: 300 + i,
+  id: lang.id,
+  label: lang.name,
+  optional: lang.optional
 }));
 const MENU_ACTIONS = Object.freeze({
   2: 'pause',
@@ -129,8 +136,10 @@ const MENU_ACTIONS = Object.freeze({
   23: 'speakerMode',
   24: 'cameraMode',
   25: 'cameraPreview',
+  28: 'language',
   ...Object.fromEntries(MODES.map(([id, mode]) => [id, 'mode:' + mode])),
-  ...Object.fromEntries(SPEED_ITEMS.map(s => [s.menuId, 'speed:' + s.speed]))
+  ...Object.fromEntries(SPEED_ITEMS.map(s => [s.menuId, 'speed:' + s.speed])),
+  ...Object.fromEntries(LANGUAGE_ITEMS.map(l => [l.menuId, 'language:' + l.id]))
 });
 function actionForMenuId(id) {
   return MENU_ACTIONS[id] || null;
@@ -147,10 +156,23 @@ const CLOSE_MENU_ACTIONS = new Set([
   'diagnose',
   'voice',
   'prompt',
+  'language',
   'checkNow'
 ]);
 function shouldKeepMenuOpen(action) {
-  return !!action && !CLOSE_MENU_ACTIONS.has(action);
+  return !!action && !CLOSE_MENU_ACTIONS.has(action) && !action.startsWith('language:');
+}
+function languageEntries(currentLanguage, installedMap) {
+  const active = languageSettings.resolve(currentLanguage);
+  return [
+    ...LANGUAGE_ITEMS.map(l => {
+      const missing = installedMap && installedMap[l.id] === false;
+      const flags = missing ? 0 : 0x200 | (active === l.id ? 8 : 0);
+      return [flags, l.menuId, missing ? l.label + ' (download…)' : l.label];
+    }),
+    [0x800, 0, null],
+    [0, 28, 'Manage languages…']
+  ];
 }
 function speedEntries(currentSpeed) {
   return SPEED_ITEMS.map(s => [0x200 | (Math.abs(currentSpeed - s.speed) < 0.001 ? 8 : 0), s.menuId, s.label]);
@@ -384,7 +406,14 @@ class NativeTray {
               ...(this.state.cameraMode ? [[this.state.cameraPreview === false ? 0 : 8, 25, 'Camera preview']] : [])
             ]
           : []),
-        [0x800, 0, null],
+        [0x800, 0, null]
+      ]);
+      const language = languageSettings.resolve(this.state.language);
+      addSubmenu(
+        'Language (' + languageSettings.label(language) + ')',
+        languageEntries(language, this.state.languagesInstalled)
+      );
+      addItems([
         [0, 17, 'Custom words…'],
         [0, 19, promptLabel],
         [0, 8, 'Connect agents…'],
@@ -465,4 +494,12 @@ class NativeTray {
     if (this.callback) k.unregister(this.callback);
   }
 }
-module.exports = { NativeTray, CALLBACK_MESSAGE, hotkeyRows, SPEED_ITEMS, actionForMenuId, shouldKeepMenuOpen };
+module.exports = {
+  NativeTray,
+  CALLBACK_MESSAGE,
+  hotkeyRows,
+  SPEED_ITEMS,
+  LANGUAGE_ITEMS,
+  actionForMenuId,
+  shouldKeepMenuOpen
+};

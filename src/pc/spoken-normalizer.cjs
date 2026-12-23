@@ -384,12 +384,58 @@ function hoursMinutesSeconds(h, m, s) {
       .join(' ') || 'zero seconds'
   );
 }
-function normalize(input, { dateOrder = 'dmy', devText = false, lexicon, lexiconPath, modelRoot } = {}) {
+function normalizePortuguese(text) {
+  let out = text;
+  // Developer notation without English words: keep numbers, dates, currency and units for eSpeak-ng Portuguese.
+  out = out.replace(
+    /\b([A-Za-z][\w-]*)\.(py|js|ts|tsx|jsx|json|cjs|mjs|md|cpp|cs)\b/g,
+    (m, name, ext) => name + ' ponto ' + [...ext].join(' ')
+  );
+  out = out.replace(/(?<=[a-z])(?=[A-Z][a-z])/g, ' ');
+  out = out.replace(/(?<=[A-Za-z])_(?=[A-Za-z])/g, ' ');
+  for (const [symbol, spoken] of [
+    ['===', ' igual a '],
+    ['!==', ' diferente de '],
+    ['=>', ' seta '],
+    ['==', ' igual a '],
+    ['!=', ' diferente de '],
+    ['&&', ' e '],
+    ['||', ' ou ']
+  ])
+    out = out.split(symbol).join(spoken);
+  out = out
+    .replace(/\s+&\s+/g, ' e ')
+    .replace(/(^|[\s(])~\s?(?=\d)/g, '$1cerca de ')
+    .replace(/≈\s?/g, 'aproximadamente ')
+    .replace(/±\s?/g, 'mais ou menos ')
+    .replace(/≥\s?/g, 'maior ou igual a ')
+    .replace(/≤\s?/g, 'menor ou igual a ');
+  return out
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +([,.;:!?])/g, '$1')
+    .trim();
+}
+function normalizeNonEnglish(text, lang) {
+  if (lang === 'pt' || lang.startsWith('pt-') || lang.startsWith('pt_')) return normalizePortuguese(text);
+  // Generic safe fallback for future non-English languages: never inject English words.
+  return text
+    .replace(/(?<=[a-z])(?=[A-Z][a-z])/g, ' ')
+    .replace(/(?<=[A-Za-z])_(?=[A-Za-z])/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +([,.;:!?])/g, '$1')
+    .trim();
+}
+function normalize(
+  input,
+  { dateOrder = 'dmy', devText = false, lexicon, lexiconPath, modelRoot, language = 'en' } = {}
+) {
   let text = String(input)
     // Typographic variants: non-breaking and figure hyphens, minus sign, narrow and non-breaking spaces.
     .replace(/[‐‑‒]/g, '-')
     .replace(/−/g, '-')
     .replace(/[\u00a0\u202f\u2009]/g, ' ');
+  const lang = typeof language === 'string' && language.trim() ? language.trim().toLowerCase() : 'en';
+  if (lang !== 'en' && !lang.startsWith('en-') && !lang.startsWith('en_')) return normalizeNonEnglish(text, lang);
   // The caller passes the reply-wide convention (the controller infers it from the whole reply); dates in
   // this text can still settle it.
   const order = inferDateOrder(text) || (dateOrder === 'mdy' ? 'mdy' : 'dmy');
@@ -615,18 +661,26 @@ function normalize(input, { dateOrder = 'dmy', devText = false, lexicon, lexicon
 
 // Same interface as the NeMo worker client (load, normalize, close), so the speech engine can use either.
 class NodeNormalizer {
-  constructor({ devText = false, lexiconPath, modelRoot } = {}) {
+  constructor({ devText = false, lexiconPath, modelRoot, language = 'en' } = {}) {
     this.devText = devText === true;
     this.lexiconPath = lexiconPath;
     this.modelRoot = modelRoot;
+    this.language = language;
   }
   load() {
-    if (this.devText) require('./dev-text.cjs').loadLexicon(this.lexiconPath, { modelRoot: this.modelRoot });
+    if (this.devText && (!this.language || this.language === 'en'))
+      require('./dev-text.cjs').loadLexicon(this.lexiconPath, { modelRoot: this.modelRoot });
     return Promise.resolve();
   }
   normalize(text, options) {
     return Promise.resolve(
-      normalize(text, { devText: this.devText, lexiconPath: this.lexiconPath, modelRoot: this.modelRoot, ...options })
+      normalize(text, {
+        devText: this.devText,
+        lexiconPath: this.lexiconPath,
+        modelRoot: this.modelRoot,
+        language: this.language,
+        ...options
+      })
     );
   }
   close() {}

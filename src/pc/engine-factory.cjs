@@ -18,14 +18,16 @@ function makeEngine(root, { profile } = {}) {
   if (speech.ttsModule)
     speech.synthesizer = require(path.resolve(root, speech.ttsModule)).createSynthesizer(speech.ttsOptions || {});
   const profileSettings = profile ? require('./profile.cjs').settings(profile) : null;
+  const language = require('../language-settings.cjs').resolve(profileSettings?.language ?? speech.language);
   const tts = ttsSettings.resolve({ ...speech, ...profileSettings?.tts });
   const devText = speech.devText !== false;
   return new (require('../service/native-engine.cjs').NativeSpeechEngine)({
     ...speech,
+    language,
     tts,
     vad: profileSettings?.vad,
     vocabulary: profileSettings?.vocabulary,
-    normalizer: new NodeNormalizer({ devText, modelRoot: speech.modelRoot }),
+    normalizer: new NodeNormalizer({ devText, modelRoot: speech.modelRoot, language }),
     optionalNormalizer: true
   });
 }

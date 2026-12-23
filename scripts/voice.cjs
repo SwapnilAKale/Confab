@@ -7,17 +7,24 @@
 const http = require('node:http');
 const profileApi = require('../src/pc/profile.cjs');
 const ttsSettings = require('../src/tts-settings.cjs');
+const languageSettings = require('../src/language-settings.cjs');
 
-const SAMPLE_TEXT = "Hello, this is Confab reading your agent's reply aloud.";
+const SAMPLE_TEXT = languageSettings.sampleText('en');
 const ascii = text => text.replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 
 function getVoiceConfig(profile = profileApi.profileDir()) {
-  const current = profileApi.settings(profile).tts;
+  const s = profileApi.settings(profile);
+  const language = languageSettings.resolve(s.language);
+  const current = s.tts;
+  const voices = ttsSettings.voicesForLanguage(language);
   return {
+    language,
+    languageName: languageSettings.label(language),
     tts: current,
-    voices: ttsSettings.ENGLISH_VOICES,
+    voices,
+    allVoices: ttsSettings.ALL_VOICES,
     speeds: ttsSettings.SPEEDS,
-    sampleText: SAMPLE_TEXT
+    sampleText: languageSettings.sampleText(language)
   };
 }
 
@@ -81,7 +88,7 @@ function postResident(route, payload, profile = profileApi.profileDir(), timeout
   });
 }
 
-async function previewVoice({ voice, speed, stop = false, text = SAMPLE_TEXT }, profile = profileApi.profileDir()) {
+async function previewVoice({ voice, speed, stop = false, text }, profile = profileApi.profileDir()) {
   if (stop) {
     return postResident('/tts-preview', { stop: true }, profile);
   }
@@ -91,7 +98,9 @@ async function previewVoice({ voice, speed, stop = false, text = SAMPLE_TEXT }, 
     ...(voice !== undefined ? { voice } : {}),
     ...(speed !== undefined ? { speed: Number(speed) } : {})
   });
-  return postResident('/tts-preview', { voice: target.voice, speed: target.speed, text }, profile);
+  const voiceLang = ttsSettings.voiceSpec(target.voice).language || 'en';
+  const sample = text !== undefined ? text : languageSettings.sampleText(voiceLang);
+  return postResident('/tts-preview', { voice: target.voice, speed: target.speed, text: sample }, profile);
 }
 
 module.exports = { SAMPLE_TEXT, getVoiceConfig, saveVoiceConfig, postResident, previewVoice };

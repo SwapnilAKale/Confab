@@ -93,10 +93,12 @@ if (mode === 'vad') {
   });
 } else if (mode === 'decode') {
   const vocabulary = require('./asr-vocabulary.cjs').fromEnv();
-  const recognize = require('./recognition-engine.cjs').createRecognizer(modelRoot, { vocabulary });
+  const engineApi = require('./recognition-engine.cjs');
+  const variant = engineApi.resolveVariant(process.env.CONFAB_ASR);
+  const recognize = engineApi.createRecognizer(modelRoot, { vocabulary, variant });
   send({
     type: 'ready',
-    engine: { ...require('./recognition-engine.cjs').info, ...recognize.info },
+    engine: { ...engineApi.infoFor(variant), ...recognize.info },
     loadMs: performance.now() - began
   });
   process.on('message', event => {
@@ -151,7 +153,8 @@ if (mode === 'vad') {
     activeVoice = target;
     return tts;
   };
-  generate(tts, 'Ready.', defaultTts);
+  const warmupWord = ttsSettings.voiceSpec(activeVoice).language === 'pt' ? 'Pronto.' : 'Ready.';
+  generate(tts, warmupWord, defaultTts);
   send({ type: 'ready', mode, loadMs: performance.now() - began });
   const cancelledJobs = new Set();
   let activeJobId = null,

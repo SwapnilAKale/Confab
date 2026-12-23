@@ -1,7 +1,7 @@
 'use strict';
 // Speech synthesis settings: the "tts" object in the profile's settings.json (or overrides under "speech").
 // Each value is clamped to a safe range; anything missing or invalid uses the default.
-//   voice         Piper voice ID ("ljspeech" default US English, "cori" UK English)
+//   voice         Piper voice ID ("ljspeech" default US English, "cori" UK English, "faber" pt-BR, "tugao" pt-PT)
 //   sid           numeric speaker ID (0 for single-speaker Piper models)
 //   speed         speaking rate multiplier (0.5-2.0, default 1.0)
 //   silenceScale  pause scaling between phrases (0.05-1.0, default 0.2)
@@ -10,6 +10,8 @@ const ENGLISH_VOICES = Object.freeze([
     id: 'ljspeech',
     name: 'LJ Speech',
     group: 'US English',
+    language: 'en',
+    locale: 'en-US',
     modelDir: 'vits-piper-en_US-ljspeech-high',
     modelFile: 'en_US-ljspeech-high.onnx',
     sid: 0
@@ -18,12 +20,37 @@ const ENGLISH_VOICES = Object.freeze([
     id: 'cori',
     name: 'Cori',
     group: 'UK English',
+    language: 'en',
+    locale: 'en-GB',
     modelDir: 'vits-piper-en_GB-cori-high',
     modelFile: 'en_GB-cori-high.onnx',
     sid: 0
   })
 ]);
-const VOICE_SPECS = Object.freeze(Object.fromEntries(ENGLISH_VOICES.map(v => [v.id, v])));
+const PORTUGUESE_VOICES = Object.freeze([
+  Object.freeze({
+    id: 'faber',
+    name: 'Faber',
+    group: 'Portuguese (Brazil)',
+    language: 'pt',
+    locale: 'pt-BR',
+    modelDir: 'vits-piper-pt_BR-faber-medium',
+    modelFile: 'pt_BR-faber-medium.onnx',
+    sid: 0
+  }),
+  Object.freeze({
+    id: 'tugao',
+    name: 'Tugão',
+    group: 'Portuguese (Portugal)',
+    language: 'pt',
+    locale: 'pt-PT',
+    modelDir: 'vits-piper-pt_PT-tugao-medium',
+    modelFile: 'pt_PT-tugao-medium.onnx',
+    sid: 0
+  })
+]);
+const ALL_VOICES = Object.freeze([...ENGLISH_VOICES, ...PORTUGUESE_VOICES]);
+const VOICE_SPECS = Object.freeze(Object.fromEntries(ALL_VOICES.map(v => [v.id, v])));
 const VOICE_ALIASES = Object.freeze({
   'ljspeech': 'ljspeech',
   'ljspeech-high': 'ljspeech',
@@ -32,9 +59,18 @@ const VOICE_ALIASES = Object.freeze({
   'cori': 'cori',
   'cori-high': 'cori',
   'en_gb-cori-high': 'cori',
-  'vits-piper-en_gb-cori-high': 'cori'
+  'vits-piper-en_gb-cori-high': 'cori',
+  'faber': 'faber',
+  'faber-medium': 'faber',
+  'pt_br-faber-medium': 'faber',
+  'vits-piper-pt_br-faber-medium': 'faber',
+  'tugao': 'tugao',
+  'tugão': 'tugao',
+  'tugao-medium': 'tugao',
+  'pt_pt-tugao-medium': 'tugao',
+  'vits-piper-pt_pt-tugao-medium': 'tugao'
 });
-const VOICES = Object.freeze({ ljspeech: 0, cori: 0 });
+const VOICES = Object.freeze(Object.fromEntries(ALL_VOICES.map(v => [v.id, v.sid])));
 const ID_TO_VOICE = Object.freeze({ 0: 'ljspeech' });
 const SPEEDS = Object.freeze([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
 const DEFAULTS = Object.freeze({ voice: 'ljspeech', sid: 0, speed: 1.0, silenceScale: 0.2 });
@@ -138,10 +174,18 @@ function fromEnv(env = process.env) {
   }
 }
 
+function voicesForLanguage(langId) {
+  const lang = typeof langId === 'string' ? langId.trim().toLowerCase() : 'en';
+  const filtered = ALL_VOICES.filter(v => v.language === lang);
+  return filtered.length ? filtered : ENGLISH_VOICES;
+}
+
 module.exports = {
   VOICES,
   ID_TO_VOICE,
   ENGLISH_VOICES,
+  PORTUGUESE_VOICES,
+  ALL_VOICES,
   VOICE_SPECS,
   SPEEDS,
   DEFAULTS,
@@ -149,6 +193,7 @@ module.exports = {
   MAX_PRONUNCIATIONS,
   voiceSpec,
   voiceName,
+  voicesForLanguage,
   speedLabel,
   resolvePronunciations,
   applyPronunciations,

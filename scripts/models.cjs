@@ -5,10 +5,28 @@
 //   --error-file <path>                    also write a failure's message there (setup's log cannot see node's output)
 const fs = require('node:fs'),
   path = require('node:path'),
-  models = require('../src/setup/models.cjs');
+  models = require('../src/setup/models.cjs'),
+  languageSettings = require('../src/language-settings.cjs'),
+  profileApi = require('../src/pc/profile.cjs');
 const root = path.resolve(__dirname, '..'),
   [action, ...flags] = process.argv.slice(2);
-const errorFile = flags.includes('--error-file') ? flags[flags.indexOf('--error-file') + 1] : null;
+const opt = name => {
+  const i = flags.indexOf(name);
+  return i >= 0 && flags[i + 1] ? flags[i + 1] : null;
+};
+const errorFile = opt('--error-file');
+const languageArg = opt('--language');
+const profileArg = opt('--profile');
+const includeOptional = flags.includes('--all');
+function activeLanguages() {
+  if (!profileArg) return [];
+  try {
+    const lang = profileApi.settings(profileArg).language;
+    return lang && lang !== languageSettings.DEFAULT_LANGUAGE ? [lang] : [];
+  } catch {
+    return [];
+  }
+}
 const mb = n => (n / 1048576).toFixed(0);
 function progress({ label, done, total, final }) {
   if (total < 1048576) return; // small text files: no progress line
@@ -28,12 +46,27 @@ function progress({ label, done, total, final }) {
 }
 (async () => {
   if (action === 'fetch') {
-    await models.ensure(root, { progress, log: line => console.log(line) });
+    if (languageArg) {
+      await models.ensureLanguage(root, languageArg, { progress, log: line => console.log(line) });
+      console.log(
+        'Language models (' + languageSettings.label(languageArg) + ') are present and match assets/live-models.json.'
+      );
+      return;
+    }
+    await models.ensure(root, {
+      progress,
+      log: line => console.log(line),
+      includeOptional,
+      includeLanguages: activeLanguages()
+    });
     console.log('All models are present and match assets/live-models.json.');
     return;
   }
   if (action === 'check') {
-    const result = models.check(root, { full: flags.includes('--full') });
+    const full = flags.includes('--full');
+    const result = languageArg
+      ? models.checkLanguage(root, languageArg, { full }).pieces
+      : models.check(root, { full, includeOptional, includeLanguages: activeLanguages() });
     if (flags.includes('--json')) {
       console.log(JSON.stringify(result));
       return;

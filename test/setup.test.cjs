@@ -188,15 +188,26 @@ test(
 test('the live model manifest names a checked download source for every file', () => {
   const m = models.manifest(path.join(__dirname, '..'));
   assert.deepEqual(
-    m.pieces.map(p => p.path),
+    m.pieces.filter(p => !p.optional).map(p => p.path),
     [
       'assets/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
       'assets/models/silero-vad',
       'assets/models/vits-piper-en_US-ljspeech-high',
       'assets/models/vits-piper-en_GB-cori-high',
       'assets/models/mediapipe-face'
+    ],
+    'default setup installs only the required English + VAD + camera models'
+  );
+  assert.deepEqual(
+    m.pieces.filter(p => p.optional).map(p => p.path),
+    [
+      'assets/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8',
+      'assets/models/vits-piper-pt_BR-faber-medium',
+      'assets/models/vits-piper-pt_PT-tugao-medium'
     ]
   );
+  const v3 = m.pieces.find(p => p.path === 'assets/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8');
+  assert.equal(v3.pack, 'parakeet-tdt-v3', 'Parakeet v3 is a shared reusable STT pack');
   const face = m.pieces.find(p => p.path === 'assets/models/mediapipe-face');
   assert.deepEqual(
     face.files.map(x => x.path).sort(),

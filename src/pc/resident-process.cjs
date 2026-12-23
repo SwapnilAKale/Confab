@@ -7,7 +7,7 @@ const { isSafeReleaseUrl } = require('./update-check.cjs');
 // The tray's windows (Connect agents, Diagnose, Uninstall): src/ui/dialogs.ps1 in Windows PowerShell, with a hidden
 // console, running the app's scripts with this process's Node.js. Not detached: Windows PowerShell started without
 // any console never runs the script. The uninstaller it starts is its own process and outlives this one.
-const DIALOGS = ['agents', 'diagnose', 'uninstall', 'vocabulary', 'voice', 'prompt'];
+const DIALOGS = ['agents', 'diagnose', 'uninstall', 'vocabulary', 'voice', 'prompt', 'language'];
 function openDialog(root, mode, { profile, onExit } = {}) {
   const ps = path.join(
     process.env.SystemRoot || 'C:\\Windows',

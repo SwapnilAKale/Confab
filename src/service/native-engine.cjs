@@ -4,6 +4,7 @@ const { NodeNormalizer } = require('../pc/spoken-normalizer.cjs');
 const { AudioCache, speechChunks } = require('../playback.cjs');
 const asrVocabulary = require('../asr-vocabulary.cjs');
 const ttsSettings = require('../tts-settings.cjs');
+const languageSettings = require('../language-settings.cjs');
 function wave(samples, rate) {
   const data = Buffer.alloc(44 + samples.length * 2);
   data.write('RIFF');
@@ -43,22 +44,30 @@ class NativeSpeechEngine {
   // vocabulary: ASR hotword & replacement settings (src/asr-vocabulary.cjs), passed to the ASR worker.
   constructor({
     modelRoot = path.resolve(__dirname, '../../assets/models'),
-    normalizer = new NodeNormalizer(),
+    normalizer,
     synthesizer,
     ttsThreads,
     tts,
+    language,
+    asr,
     optionalNormalizer = true,
     vad,
     vocabulary
   } = {}) {
+    const resolvedLanguage = languageSettings.resolve(language);
+    const resolvedAsr =
+      typeof asr === 'string' && asr.trim() ? asr.trim() : languageSettings.asrVariant(resolvedLanguage);
     const resolvedVocabulary = asrVocabulary.resolve(vocabulary);
     const resolvedTts = ttsSettings.resolve(tts);
+    const resolvedNormalizer = normalizer || new NodeNormalizer({ language: resolvedLanguage });
     Object.assign(this, {
       modelRoot,
-      normalizer,
+      normalizer: resolvedNormalizer,
       synthesizer,
       ttsThreads,
       tts: resolvedTts,
+      language: resolvedLanguage,
+      asrVariant: resolvedAsr,
       optionalNormalizer,
       vad,
       vocabulary: resolvedVocabulary
@@ -97,7 +106,8 @@ class NativeSpeechEngine {
       windowsHide: true,
       env: {
         ...process.env,
-        CONFAB_ASR: 'tdt-v2',
+        CONFAB_ASR: this.asrVariant,
+        ...languageSettings.toEnv(this.language),
         VOICE_MANUAL_ROUTING: '1',
         CONFAB_COMPARE: '0',
         VOICE_LIVE_PREVIEWS: '0',
@@ -277,13 +287,17 @@ class NativeSpeechEngine {
   ) {
     const ttsCfg = tts ? ttsSettings.resolve({ ...this.tts, ...tts }) : this.tts;
     const prepared = ttsCfg.pronunciations ? ttsSettings.applyPronunciations(text, ttsCfg.pronunciations) : text;
-    // normalize: optional options for the normaliser (the PC path passes the reply's date order).
-    const key = normalize ? prepared + '\0' + JSON.stringify(normalize) : prepared;
+    const normalizeOpts =
+      normalize || this.language !== languageSettings.DEFAULT_LANGUAGE
+        ? { language: this.language, ...(normalize || {}) }
+        : undefined;
+    // normalize: optional options for the normaliser (the PC path passes the reply's date order and language).
+    const key = normalizeOpts ? prepared + '\0' + JSON.stringify(normalizeOpts) : prepared;
     let spoken = this.normalized.get(key);
     if (spoken === undefined) {
       try {
-        spoken = await (normalize
-          ? this.normalizer.normalize(prepared, normalize)
+        spoken = await (normalizeOpts
+          ? this.normalizer.normalize(prepared, normalizeOpts)
           : this.normalizer.normalize(prepared));
       } catch (error) {
         if (!this.optionalNormalizer) throw error;

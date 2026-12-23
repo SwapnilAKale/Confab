@@ -98,6 +98,7 @@ test(
         'Shortcuts (paused)',
         'Status badge near pointer',
         '',
+        'Language (English)',
         'Custom words…',
         'Prompt mode (Off)…',
         'Connect agents…',
@@ -110,7 +111,11 @@ test(
       ]);
       const readSub = subMenu(menu, 2),
         shortSub = subMenu(menu, 3),
-        updSub = subMenu(menu, 10);
+        langSub = subMenu(menu, 6),
+        updSub = subMenu(menu, 11);
+      assert.deepEqual(labels(langSub), ['English', 'Portuguese', '', 'Manage languages…']);
+      assert.equal(state(langSub, 300, 0) & 8, 8, 'English is checked by default');
+      assert.equal(state(langSub, 300, 0) & 0x200, 0x200, 'installed languages are radio items');
       assert.deepEqual(labels(readSub), [
         'Talk-back only',
         'Off',
@@ -178,8 +183,8 @@ test(
       assert.equal(label(readFull, 8), 'Voice (Cori)…');
       assert.equal(label(readFull, 9), 'Speed (1.5×)');
       assert.equal(state(subMenu(readFull, 9), 204, 0) & 8, 8, 'selected speed 1.5x is checked');
-      assert.equal(label(full, 10), 'Updates (v0.9.0 available)');
-      assert.equal(label(subMenu(full, 10), 0), 'Restart to update (v0.9.0)');
+      assert.equal(label(full, 11), 'Updates (v0.9.0 available)');
+      assert.equal(label(subMenu(full, 11), 0), 'Restart to update (v0.9.0)');
       assert.equal(state(full, 11, 0) & 8, 8, 'full reply is checked when on');
       assert.equal(state(full, 23, 0) & 8, 8, 'speaker mode is checked when on');
       assert.equal(state(full, 12, 0) & 8, 0, 'automatic update check is unchecked when off');
@@ -196,8 +201,8 @@ test(
     });
     const busy = tray.buildMenu();
     try {
-      assert.equal(label(busy, 10), 'Updates (updating to v0.9.0…)');
-      assert.equal(label(subMenu(busy, 10), 0), 'Updating to v0.9.0…');
+      assert.equal(label(busy, 11), 'Updates (updating to v0.9.0…)');
+      assert.equal(label(subMenu(busy, 11), 0), 'Updating to v0.9.0…');
       assert.equal(state(busy, 13, 0) & 1, 1, 'Restart to update is disabled while updating');
       assert.equal(state(busy, 15, 0) & 1, 1, 'Check for updates is disabled while checking');
       assert.equal(state(busy, 16, 0) & 1, 1, 'Restart Confab is disabled while updating');

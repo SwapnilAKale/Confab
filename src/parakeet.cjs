@@ -3,7 +3,8 @@ const fs = require('node:fs'),
   os = require('node:os');
 const { effectiveTerms, parseTokensFile, formatHotwords, resolve: resolveVocabulary } = require('./asr-vocabulary.cjs');
 const variants = {
-  'tdt-v2': { directory: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8', kind: 'transducer' }
+  'tdt-v2': { directory: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8', kind: 'transducer' },
+  'tdt-v3': { directory: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8', kind: 'transducer' }
 };
 const SILENCE_PEAK = 1e-4;
 function isSilent(samples) {
@@ -76,7 +77,7 @@ function stripHallucinationLoops(result) {
       norm: w.raw
         .trim()
         .toLowerCase()
-        .replace(/[^a-z0-9']+/g, ''),
+        .replace(/[^\p{L}\p{N}']+/gu, ''),
       hallucinated: zeroCompressed && avgLp <= -0.6,
       soloHallucinated: zeroCompressed && avgLp <= -1.0
     };

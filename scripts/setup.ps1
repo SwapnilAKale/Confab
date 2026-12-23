@@ -235,7 +235,7 @@ Step '4/6  Speech and face models (about 1 GB on first install; checked against 
 # The log does not record what node.exe prints, so the reason for a failure comes back in a file as well.
 $modelError = Join-Path $env:TEMP 'confab-models-error.txt'
 Remove-Item -LiteralPath $modelError -Force -ErrorAction SilentlyContinue
-& $node (Join-Path $app 'scripts\models.cjs') fetch --error-file $modelError
+& $node (Join-Path $app 'scripts\models.cjs') fetch --profile $profileDir --error-file $modelError
 if ($LASTEXITCODE -ne 0) {
     $reason = 'see above'
     if (Test-Path -LiteralPath $modelError) { $reason = (Get-Content -LiteralPath $modelError -Raw).Trim(); Remove-Item -LiteralPath $modelError -Force -ErrorAction SilentlyContinue }

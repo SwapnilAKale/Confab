@@ -2,6 +2,17 @@
 
 What changed in each version of Confab, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the dates of each release's commit.
 
+## [1.4.0] - 2026-12-23
+
+### Added
+
+- **Switchable English & Portuguese support (including Portuguese + English tech-term code-switching):**
+  - **Tray Language menu & Manage languages… dialog:** Switch between English (`en`) and Portuguese (`pt`) from the tray menu; switching syncs the active STT model, default TTS voice, and read-aloud normalizer automatically.
+  - **Shared multilingual STT pack (`Parakeet TDT 0.6B v3`, int8):** Downloaded on demand and verified by exact byte size and SHA-256 against pinned Hugging Face commits in `assets/live-models.json`. Keeps BPE hotword boosting (`modified_beam_search`) for English coding/AI terms and is structured as a reusable `parakeet-tdt-v3` pack for future European languages. Default `setup.cmd` remains lean for English-only users.
+  - **Brazilian (`faber`, `pt_BR`) and European (`tugao`, `pt_PT`) Portuguese Piper TTS voices (CC0 / Public Domain):** Downloaded alongside Portuguese on demand, sharing `espeak-ng-data` from `vits-piper-en_US-ljspeech-high`, and selectable anytime in **Read-aloud → Voice…**.
+  - **On-demand language removal with confirmation:** Remove optional language packs from **Manage languages…** (or `node scripts/language.cjs remove <id>`) with a confirmation dialog; automatically switches back to English and unloads workers first if active, frees disk space, and keeps shared STT packs intact if another installed language still needs them.
+  - **Portuguese-safe read-aloud pipeline:** `spoken-normalizer.cjs` and `reply-text.cjs` avoid English number, date, currency, slash, unit, and placeholder rewrites for non-English replies.
+
 ## [1.3.1] - 2026-12-18
 
 ### Added

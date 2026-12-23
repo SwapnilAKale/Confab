@@ -107,7 +107,8 @@ class ReplySpeech {
       };
       return false;
     } // Only the opening is spoken (this.spoken); a short closing says when the rest was left out on purpose.
-    const limits = full || streamChunk ? { sentences: 0, chars: 0 } : this.spoken;
+    const language = this.spoken?.language || 'en';
+    const limits = full || streamChunk ? { sentences: 0, chars: 0, language } : { ...this.spoken, language };
     const prepared = resume ? { ok: true, text } : spokenReply(text, limits);
     if (!prepared.ok) {
       this.metrics.suppressed++;
@@ -158,9 +159,12 @@ class ReplySpeech {
         // pause of more than PAUSE_LIMIT_MS; then it waits for the next unit and checks again. Pauses can
         // only fall between units.
         // Numeric dates follow one convention per reply: inferred from the whole reply, else the dateOrder setting.
-        const normalize = { dateOrder: inferDateOrder(raw) || this.spoken.dateOrder || 'dmy' };
+        const normalize = {
+          dateOrder: inferDateOrder(raw) || this.spoken.dateOrder || 'dmy',
+          ...(language && language !== 'en' ? { language } : {})
+        };
         const live = () => !this.closed && generation === this.generation,
-          units = this.capture?.voice ? voiceUnits(text) : speechUnits(text),
+          units = this.capture?.voice ? voiceUnits(text) : speechUnits(text, 160, { language }),
           started = Date.now();
         mark('synthesisStartMs');
         timing.units = units.length;
@@ -311,10 +315,12 @@ class ReplySpeech {
     return any;
   }
   // Plays a short voice sample through the shared engine and audio output without touching reply metrics or talk-back.
-  previewVoice({ text = "Hello, this is Confab reading your agent's reply aloud.", tts, stop = false } = {}) {
+  previewVoice({ text, tts, stop = false } = {}) {
     this.cancelSpeech();
     if (stop) return true;
-    const sample = String(text || '').trim();
+    const voiceLang = require('../tts-settings.cjs').voiceSpec(tts?.voice).language || this.spoken?.language || 'en';
+    const defaultSample = require('../language-settings.cjs').sampleText(voiceLang);
+    const sample = String(text ?? defaultSample).trim();
     if (!sample) return false;
     const generation = this.generation,
       live = () => !this.closed && generation === this.generation;
@@ -327,6 +333,7 @@ class ReplySpeech {
           isCancelled: () => !live(),
           partLimit: 160,
           maxChunkSamples: Infinity,
+          ...(voiceLang !== 'en' ? { normalize: { language: voiceLang } } : {}),
           tts
         });
         if (!live()) return;

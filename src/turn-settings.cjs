@@ -19,11 +19,12 @@ function resolveSettle(value, { voice = false } = {}) {
 }
 // Prefix timing is currently validated for the single Parakeet TDT decoder.
 // Comparison/Whisper keep their existing disjoint inputs until validated.
+const PARAKEET_TDT = new Set(['tdt-v2', 'tdt-v3']);
 function resolveOverlap(env = process.env) {
   return env.VOICE_CONTEXT_OVERLAP === '1' &&
     env.VOICE_MANUAL_ROUTING === '1' &&
     env.CONFAB_COMPARE !== '1' &&
-    (env.CONFAB_ASR || 'tdt-v2') === 'tdt-v2'
+    PARAKEET_TDT.has(env.CONFAB_ASR || 'tdt-v2')
     ? CONTEXT_OVERLAP_SECONDS
     : 0;
 }

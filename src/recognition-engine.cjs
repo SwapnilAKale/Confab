@@ -1,14 +1,22 @@
-// Speech recognition: Parakeet TDT 0.6B v2 int8 (assets/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8).
+// Speech recognition: Parakeet TDT 0.6B int8 (v2 English-only or v3 multilingual European).
 const { variants, createParakeet } = require('./parakeet.cjs');
-const id = 'tdt-v2';
-const info = {
-  id,
-  language: 'en',
-  provider: 'cpu',
-  directory: variants[id].directory,
-  name: 'Parakeet ' + id + ' int8'
-};
-function createRecognizer(root, options) {
+const DEFAULT_VARIANT = 'tdt-v2';
+function resolveVariant(variant = process.env.CONFAB_ASR) {
+  return typeof variant === 'string' && variants[variant] ? variant : DEFAULT_VARIANT;
+}
+function infoFor(variant = DEFAULT_VARIANT) {
+  const id = resolveVariant(variant);
+  return {
+    id,
+    language: id === 'tdt-v3' ? 'multi' : 'en',
+    provider: 'cpu',
+    directory: variants[id].directory,
+    name: 'Parakeet ' + id + ' int8'
+  };
+}
+const info = infoFor(DEFAULT_VARIANT);
+function createRecognizer(root, options = {}) {
+  const id = resolveVariant(options?.variant);
   return createParakeet(root, id, options);
 }
-module.exports = { createRecognizer, info };
+module.exports = { createRecognizer, info, infoFor, resolveVariant };

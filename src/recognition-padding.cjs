@@ -12,10 +12,12 @@ const MAX_SECONDS = 8;
 const FRAME_SAMPLES = 320; // 20 ms at 16 kHz
 const MIN_CORE_AFTER_ONSET = 1600; // 100 ms floor so speech core is never collapsed
 
+const PARAKEET_TDT = new Set(['tdt-v2', 'tdt-v3']);
+
 function policy(env = process.env) {
   return {
     enabled:
-      (env.CONFAB_ASR || 'tdt-v2') === 'tdt-v2' &&
+      PARAKEET_TDT.has(env.CONFAB_ASR || 'tdt-v2') &&
       env.VOICE_MANUAL_ROUTING === '1' &&
       env.CONFAB_COMPARE !== '1' &&
       env.VOICE_SHORT_PHRASE_PADDING !== '0',

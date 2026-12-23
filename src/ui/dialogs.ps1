@@ -1,6 +1,6 @@
-# Confab tray windows: Connect agents, Diagnose, Custom words, Voice, Prompt mode and Uninstall. Started by the tray (src/pc/resident.cjs)
+# Confab tray windows: Connect agents, Diagnose, Custom words, Voice, Prompt mode, Language and Uninstall. Started by the tray (src/pc/resident.cjs)
 # with no console window. All work is done by the app's own scripts, run with Confab's Node.js runtime.
-param([ValidateSet('agents', 'diagnose', 'uninstall', 'vocabulary', 'voice', 'prompt')][string]$Mode = 'agents', [string]$Node, [string]$Root, [string]$Profile = '')
+param([ValidateSet('agents', 'diagnose', 'uninstall', 'vocabulary', 'voice', 'prompt', 'language')][string]$Mode = 'agents', [string]$Node, [string]$Root, [string]$Profile = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -1059,6 +1059,230 @@ function Show-Prompt {
     [void]$form.ShowDialog()
 }
 
+# --- Language ------------------------------------------------------------------------------------------------------
+function Invoke-AppProgress([string[]]$arguments, [scriptblock]$onProgress = $null) {
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $Node
+    $info.Arguments = (@((Join-Path $Root $arguments[0])) + $arguments[1..($arguments.Count - 1)] | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $info.UseShellExecute = $false; $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::UTF8; $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $info.WorkingDirectory = $env:TEMP
+    $p = [System.Diagnostics.Process]::Start($info)
+    $script:activeChildProc = $p
+    try {
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadLineAsync()
+        $errLines = New-Object System.Collections.Generic.List[string]
+        while (-not ($p.HasExited -and $outTask.IsCompleted -and $errTask.IsCompleted)) {
+            [System.Windows.Forms.Application]::DoEvents()
+            if ($errTask.IsCompleted) {
+                $line = $errTask.Result
+                if ($null -ne $line) {
+                    if ($line.Trim()) {
+                        $errLines.Add($line.Trim())
+                        if ($null -ne $onProgress) { try { & $onProgress $line.Trim() } catch { } }
+                    }
+                    $errTask = $p.StandardError.ReadLineAsync()
+                }
+            }
+            [System.Threading.Thread]::Sleep(25)
+        }
+        $out = $outTask.Result
+        if (-not $out.Trim() -and $errLines.Count -gt 0) { return ($errLines -join "`n") }
+        return $out
+    } finally {
+        if ($script:activeChildProc -eq $p) { $script:activeChildProc = $null }
+        try { $p.Dispose() } catch { }
+    }
+}
+
+function Show-Language {
+    $form = New-Form 'Confab - Language' 680 420
+    $intro = New-Object System.Windows.Forms.Label
+    $intro.Text = 'Choose the language for both dictation and talk-back read-aloud. Downloading a language installs its dictation model and read-aloud TTS voices (verified by SHA-256); switch voices anytime in Read-aloud > Voice...'
+    $intro.Location = New-Object System.Drawing.Point(16, 12); $intro.Size = New-Object System.Drawing.Size(648, 44)
+    $form.Controls.Add($intro)
+
+    $panel = New-Object System.Windows.Forms.FlowLayoutPanel
+    $panel.Location = New-Object System.Drawing.Point(12, 64); $panel.Size = New-Object System.Drawing.Size(656, 286)
+    $panel.FlowDirection = 'TopDown'; $panel.WrapContents = $false; $panel.AutoScroll = $true; $panel.BorderStyle = 'FixedSingle'
+    $form.Controls.Add($panel)
+
+    $status = New-Object System.Windows.Forms.Label
+    $status.Location = New-Object System.Drawing.Point(16, 366); $status.Size = New-Object System.Drawing.Size(530, 38)
+    $status.ForeColor = [System.Drawing.Color]::DimGray
+    $form.Controls.Add($status)
+
+    $close = New-Button 'Close' 558 366; $close.DialogResult = 'Cancel'; $form.Controls.Add($close); $form.CancelButton = $close
+
+    $profileArgs = @(); if ($Profile) { $profileArgs = @('--profile', $Profile) }
+    $script:langAction = $null
+    $script:langBusy = $false
+
+    $load = {
+        $status.ForeColor = [System.Drawing.Color]::DimGray
+        $status.Text = 'Checking installed language models...'
+        $form.Cursor = 'WaitCursor'; [System.Windows.Forms.Application]::DoEvents()
+        $raw = Invoke-App (@('scripts\language.cjs', 'list', '--json') + $profileArgs)
+        $form.Cursor = 'Default'
+        $panel.SuspendLayout(); $panel.Controls.Clear()
+        try {
+            $data = $raw | ConvertFrom-Json
+            if ($data.error) { throw $data.error }
+        } catch {
+            $status.ForeColor = [System.Drawing.Color]::Firebrick
+            $status.Text = 'Could not load languages: ' + $raw
+            $panel.ResumeLayout()
+            return
+        }
+        $status.Text = 'Tip: switch read-aloud TTS voices (e.g. Brazilian / European Portuguese) in Read-aloud > Voice...'
+        foreach ($lang in $data.languages) {
+            $isActive = ([string]$lang.id -eq [string]$data.active)
+            $isInstalled = ($lang.installed -eq $true)
+            $canRemove = ($lang.optional -eq $true) -and ($isInstalled -or ($lang.hasFiles -eq $true))
+            $mbMissing = [math]::Ceiling(([double]$lang.missingBytes) / 1048576)
+            $mbRemove = [math]::Ceiling(([double]$lang.removableBytes) / 1048576)
+
+            $row = New-Object System.Windows.Forms.Panel
+            $row.Size = New-Object System.Drawing.Size(626, 86); $row.Margin = New-Object System.Windows.Forms.Padding(6, 4, 4, 4)
+            $row.BorderStyle = 'FixedSingle'
+            if ($isActive) { $row.BackColor = [System.Drawing.Color]::FromArgb(236, 248, 238) }
+
+            $title = [string]$lang.name
+            if ($lang.nativeName -and ([string]$lang.nativeName -ne $title)) { $title += ' (' + [string]$lang.nativeName + ')' }
+            $nameLbl = New-Object System.Windows.Forms.Label
+            $nameLbl.Text = $title; $nameLbl.Font = $bold
+            $nameLbl.Location = New-Object System.Drawing.Point(10, 8); $nameLbl.Size = New-Object System.Drawing.Size(260, 22)
+
+            $stateLbl = New-Object System.Windows.Forms.Label
+            $stateLbl.Font = $bold
+            $stateLbl.Location = New-Object System.Drawing.Point(276, 9); $stateLbl.Size = New-Object System.Drawing.Size(200, 20)
+            if ($isActive) {
+                $stateLbl.Text = 'Active'
+                $stateLbl.ForeColor = [System.Drawing.Color]::ForestGreen
+            } elseif ($isInstalled) {
+                $stateLbl.Text = 'Installed'
+                $stateLbl.ForeColor = [System.Drawing.Color]::DimGray
+            } else {
+                $stateLbl.Text = "Not downloaded (~$mbMissing MB)"
+                $stateLbl.ForeColor = [System.Drawing.Color]::DarkOrange
+            }
+
+            $descLbl = New-Object System.Windows.Forms.Label
+            $descLbl.Text = [string]$lang.description
+            $descLbl.ForeColor = [System.Drawing.Color]::DimGray
+            $descLbl.Location = New-Object System.Drawing.Point(10, 34); $descLbl.Size = New-Object System.Drawing.Size(460, 42)
+
+            $btnText = if ($isActive) { 'In use' } elseif ($isInstalled) { 'Use' } else { 'Download & Use' }
+            $btnY = if ($canRemove) { 10 } else { 26 }
+            $btn = New-Button $btnText 482 $btnY 132
+            $btn.Enabled = (-not $isActive)
+            $btn.Tag = @('use', [string]$lang.id, [string]$lang.name, $isInstalled, $isActive, $mbRemove)
+            $btn.Add_Click({
+                if ($script:langBusy) { return }
+                $script:langAction = $this.Tag
+                $timer.Start()
+            })
+
+            $row.Controls.AddRange(@($nameLbl, $stateLbl, $descLbl, $btn))
+            if ($canRemove) {
+                $rmBtn = New-Button 'Remove' 482 46 132
+                $rmBtn.Tag = @('remove', [string]$lang.id, [string]$lang.name, $isInstalled, $isActive, $mbRemove)
+                $rmBtn.Add_Click({
+                    if ($script:langBusy) { return }
+                    $op, $lid, $lname, $inst, $act, $mb = $this.Tag
+                    $sizeNote = if ($mb -gt 0) { " (~$mb MB)" } else { '' }
+                    $prompt = "Remove $lname models$sizeNote from this PC?`r`n`r`n"
+                    if ($act) {
+                        $prompt += "Confab will switch back to English and delete the downloaded $lname speech and voice models. You can download them again anytime."
+                    } else {
+                        $prompt += "This deletes the downloaded $lname speech and voice models to free disk space. You can download them again anytime."
+                    }
+                    $confirm = [System.Windows.Forms.MessageBox]::Show(
+                        $form,
+                        $prompt,
+                        "Remove $lname",
+                        [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                        [System.Windows.Forms.MessageBoxIcon]::Warning,
+                        [System.Windows.Forms.MessageBoxDefaultButton]::Button2
+                    )
+                    if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+                    $script:langAction = $this.Tag
+                    $timer.Start()
+                })
+                $row.Controls.Add($rmBtn)
+            }
+            $panel.Controls.Add($row)
+        }
+        $panel.ResumeLayout()
+    }
+
+    $timer = New-Object System.Windows.Forms.Timer; $timer.Interval = 50
+    $timer.Add_Tick({
+        $timer.Stop()
+        if ($null -ne $script:langAction) {
+            $op, $lid, $lname, $installed, $wasActive, $mb = $script:langAction
+            $script:langAction = $null
+            $script:langBusy = $true
+            $panel.Enabled = $false
+            $form.Cursor = 'WaitCursor'
+            $status.ForeColor = [System.Drawing.Color]::RoyalBlue
+            if ($op -eq 'remove') {
+                $status.Text = "Removing $lname models..."
+                [System.Windows.Forms.Application]::DoEvents()
+                $raw = Invoke-App (@('scripts\language.cjs', 'remove', $lid, '--json') + $profileArgs)
+                $script:langBusy = $false
+                $panel.Enabled = $true
+                $form.Cursor = 'Default'
+                try { $r = $raw | ConvertFrom-Json } catch { $r = [pscustomobject]@{ ok = $false; error = $raw } }
+                if ($r.ok -ne $true) {
+                    $status.ForeColor = [System.Drawing.Color]::Firebrick
+                    $status.Text = 'Could not remove language: ' + [string]$r.error
+                    [void][System.Windows.Forms.MessageBox]::Show($form, ('Could not remove ' + $lname + ":`r`n`r`n" + [string]$r.error), 'Confab - Language', 'OK', 'Warning')
+                    & $load
+                    return
+                }
+                $freedMb = [math]::Round(([double]$r.freedBytes) / 1048576)
+                & $load
+                $status.ForeColor = [System.Drawing.Color]::ForestGreen
+                $switched = if ($r.switchedTo) { ' Switched back to English.' } else { '' }
+                $status.Text = "Removed $lname models (freed ~$freedMb MB).$switched"
+                return
+            }
+            if ($installed) {
+                $status.Text = "Switching to $lname..."
+            } else {
+                $status.Text = "Downloading $lname dictation model & read-aloud TTS voices (SHA-256 verified)..."
+            }
+            [System.Windows.Forms.Application]::DoEvents()
+            $raw = Invoke-AppProgress (@('scripts\language.cjs', 'use', $lid, '--json') + $profileArgs) {
+                param($line)
+                $status.Text = $line
+            }
+            $script:langBusy = $false
+            $panel.Enabled = $true
+            $form.Cursor = 'Default'
+            try { $r = $raw | ConvertFrom-Json } catch { $r = [pscustomobject]@{ ok = $false; error = $raw } }
+            if ($r.ok -ne $true) {
+                $status.ForeColor = [System.Drawing.Color]::Firebrick
+                $status.Text = 'Could not switch language: ' + [string]$r.error
+                [void][System.Windows.Forms.MessageBox]::Show($form, ('Could not switch to ' + $lname + ":`r`n`r`n" + [string]$r.error), 'Confab - Language', 'OK', 'Warning')
+                & $load
+                return
+            }
+            & $load
+            $status.ForeColor = [System.Drawing.Color]::ForestGreen
+            $status.Text = "Switched to $lname (TTS voice: $($r.tts.voice)). Change voices in Read-aloud > Voice..."
+            return
+        }
+        & $load
+    })
+
+    $form.Add_Shown({ $timer.Start() })
+    [void]$form.ShowDialog()
+}
+
 # --- Uninstall -----------------------------------------------------------------------------------------------------
 # The uninstaller asks, shows its progress and the summary itself, so the tray, Settings > Apps and uninstall.cmd all
 # open the same windows. It must run as its own process: it stops the service, which ends this one. The copy that setup
@@ -1070,7 +1294,7 @@ function Show-Uninstall {
 }
 
 try {
-    switch ($Mode) { 'agents' { Show-Agents } 'diagnose' { Show-Diagnose } 'uninstall' { Show-Uninstall } 'vocabulary' { Show-Vocabulary } 'voice' { Show-Voice } 'prompt' { Show-Prompt } }
+    switch ($Mode) { 'agents' { Show-Agents } 'diagnose' { Show-Diagnose } 'uninstall' { Show-Uninstall } 'vocabulary' { Show-Vocabulary } 'voice' { Show-Voice } 'prompt' { Show-Prompt } 'language' { Show-Language } }
 } catch {
     [void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Confab', 'OK', 'Error')
 }

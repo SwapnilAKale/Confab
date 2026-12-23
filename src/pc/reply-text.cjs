@@ -40,6 +40,31 @@ const PER = {
 const DOSE = new Set(['g', 'mg', 'mcg', 'ml', 'kcal', 'cal', 'calories', 'grams']);
 const BODY = new Set(['kg', 'lb', 'lbs', 'pound', 'pounds', 'kilogram', 'kilograms']);
 const FIXED = { 'and/or': 'and or', 'w/o': 'without', 'n/a': 'not applicable' };
+const PER_PT = {
+  s: 'segundo',
+  seg: 'segundo',
+  sec: 'segundo',
+  segundo: 'segundo',
+  min: 'minuto',
+  minuto: 'minuto',
+  h: 'hora',
+  hr: 'hora',
+  hora: 'hora',
+  d: 'dia',
+  dia: 'dia',
+  sem: 'semana',
+  semana: 'semana',
+  mes: 'mês',
+  mês: 'mês',
+  ano: 'ano'
+};
+const FIXED_PT = { 'e/ou': 'e ou', 'n/a': 'não aplicável' };
+function normLang(language) {
+  const raw = typeof language === 'string' && language.trim() ? language.trim().toLowerCase() : 'en';
+  if (raw === 'pt' || raw.startsWith('pt-') || raw.startsWith('pt_')) return 'pt';
+  if (raw === 'en' || raw.startsWith('en-') || raw.startsWith('en_')) return 'en';
+  return raw;
+}
 
 function classify(text) {
   if (/(?:^|\n)\s*(?:```|~~~)/.test(text) || /`/.test(text)) return 'code';
@@ -72,26 +97,45 @@ function classify(text) {
   return null;
 }
 
-function slash(match) {
+function slash(match, language = 'en') {
+  const lang = normLang(language);
   const lower = match.toLowerCase();
-  if (FIXED[lower]) return FIXED[lower];
-  if (/^w\//i.test(match)) return 'with ' + slash(match.slice(2)).trim();
-  const parts = match.split('/');
-  if (parts.length === 1) return match;
-  if (parts.length === 2) {
-    const [left, right] = parts,
-      l = left.toLowerCase(),
-      r = right.toLowerCase();
-    if (PER[r]) return left + ' per ' + PER[r];
-    if (DOSE.has(l) && BODY.has(r)) return left + ' per ' + right;
+  if (lang === 'en') {
+    if (FIXED[lower]) return FIXED[lower];
+    if (/^w\//i.test(match)) return 'with ' + slash(match.slice(2), 'en').trim();
+    const parts = match.split('/');
+    if (parts.length === 1) return match;
+    if (parts.length === 2) {
+      const [left, right] = parts,
+        l = left.toLowerCase(),
+        r = right.toLowerCase();
+      if (PER[r]) return left + ' per ' + PER[r];
+      if (DOSE.has(l) && BODY.has(r)) return left + ' per ' + right;
+    }
+    return parts.length === 2 ? parts.join(' or ') : parts.slice(0, -1).join(', ') + ' or ' + parts.at(-1);
   }
-  return parts.length === 2 ? parts.join(' or ') : parts.slice(0, -1).join(', ') + ' or ' + parts.at(-1);
+  if (lang === 'pt') {
+    if (FIXED_PT[lower]) return FIXED_PT[lower];
+    const parts = match.split('/');
+    if (parts.length === 1) return match;
+    if (parts.length === 2) {
+      const [left, right] = parts,
+        l = left.toLowerCase(),
+        r = right.toLowerCase();
+      if (PER_PT[r]) return left + ' por ' + PER_PT[r];
+      if (DOSE.has(l) && BODY.has(r)) return left + ' por ' + right;
+    }
+    return parts.length === 2 ? parts.join(' ou ') : parts.slice(0, -1).join(', ') + ' ou ' + parts.at(-1);
+  }
+  // Other non-English languages: never inject English connectors like "per" or "or".
+  return match;
 }
 
 // Markdown flattening, after hermes-agent's prepare_spoken_text pipeline: links keep their text,
 // emphasis and inline code are unwrapped, headings/blockquotes/rules/list markers are removed,
 // table pipes become pauses, and each separate line becomes its own sentence.
-function flattenMarkdown(text) {
+function flattenMarkdown(text, { language = 'en' } = {}) {
+  const lang = normLang(language);
   let out = text.replace(/\r\n?/g, '\n');
   out = out
     .replace(/!\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)/g, ' $1 ')
@@ -104,8 +148,9 @@ function flattenMarkdown(text) {
   out = out
     .replace(/(?<![*\w])\*(?![*\s])([^*\n]+?)(?<!\s)\*(?![*\w])/g, '$1')
     .replace(/(?<![_\w])_(?![_\s])([^_\n]+?)(?<!\s)_(?![_\w])/g, '$1');
+  const mult = lang === 'en' ? '$1 times ' : lang === 'pt' ? '$1 vezes ' : '$1 × ';
   out = out
-    .replace(/(\d)[ \t]*[*×][ \t]*(?=\d)/g, '$1 times ')
+    .replace(/(\d)[ \t]*[*×][ \t]*(?=\d)/g, mult)
     .replace(/^[ \t]*[*+•][ \t]+/gm, '- ')
     .replace(/\*+/g, ' ');
   out = out.replace(/^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/gm, (m, title) => title.replace(/[.:;,]+$/, '') + '.');
@@ -171,16 +216,18 @@ const SCALE_BEFORE = new RegExp(
   'gi'
 );
 const SCALE_AFTER = new RegExp('\\b(\\d+(?:\\.\\d+)?)\\s*/\\s*(5|10|100)(?=\\s+(?:' + SCALE + ')\\b)', 'gi');
-function ratios(text) {
+function ratios(text, language = 'en') {
+  if (normLang(language) !== 'en') return text;
   return text.replace(SCALE_BEFORE, '$1$2$3 out of $4').replace(SCALE_AFTER, '$1 out of $2');
 }
 
-function speakable(text) {
-  let out = flattenMarkdown(text);
+function speakable(text, { language = 'en' } = {}) {
+  const lang = normLang(language);
+  let out = flattenMarkdown(text, { language: lang });
   // Citation markers: [1], [1, 2], [3-5], [12]. Removed with their leading space.
   out = out.replace(/\s*\[\d+(?:\s*[-–,]\s*\d+)*\]/g, '');
-  // Plural markers such as set(s) read as the plural.
-  out = out.replace(/\b(\w+)\(s\)/g, '$1s');
+  // Plural markers such as set(s) or arquivo(s) read as the plural.
+  out = out.replace(/(?<![\p{L}\p{N}_])([\p{L}\p{N}_]+)\(s\)/gu, '$1s');
   // Remaining brackets and parentheses are spoken with a pause on each side.
   for (let previous; previous !== out;) {
     previous = out;
@@ -190,24 +237,38 @@ function speakable(text) {
   }
   out = out.replace(/[()[\]]/g, ' ');
   out = out.replace(/;/g, ',');
-  // Symbols: an en-dash between numbers is a range, arrows read "to", decorative symbols and emoji
-  // (●, ✓, ⚠ ...) are dropped, and seconds/milliseconds after a number are spelled out.
+  // Symbols: an en-dash between numbers is a range, arrows read "to" / "para", decorative symbols and emoji
+  // (●, ✓, ⚠ ...) are dropped, and seconds/milliseconds after a number are spelled out in English/Portuguese.
+  const rangeWord = lang === 'en' ? '$1 to ' : lang === 'pt' ? '$1 a ' : '$1 - ';
+  const arrowWord = lang === 'en' ? ' to ' : lang === 'pt' ? ' para ' : ', ';
   out = out
-    .replace(/(\d)\s*–\s*(?=\d)/g, '$1 to ')
-    .replace(/\s*(?:→|⇒|->)\s*/g, ' to ')
-    .replace(/[\p{So}️‍]/gu, ' ')
-    .replace(/(\d)\s?ms\b/g, '$1 milliseconds')
-    .replace(/(\d)\s?s\b(?![\w'])/g, '$1 seconds');
+    .replace(/(\d)\s*–\s*(?=\d)/g, rangeWord)
+    .replace(/\s*(?:→|⇒|->)\s*/g, arrowWord)
+    .replace(/[\p{So}️‍]/gu, ' ');
+  if (lang === 'en') {
+    out = out.replace(/(\d)\s?ms\b/g, '$1 milliseconds').replace(/(\d)\s?s\b(?![\w'])/g, '$1 seconds');
+  } else if (lang === 'pt') {
+    out = out
+      .replace(/(\d)\s?ms(?![\p{L}\p{N}_])/gu, '$1 milissegundos')
+      .replace(/(\d)\s?s(?![\p{L}\p{N}_'])/gu, '$1 segundos');
+  }
   // Spaced dashes are pauses, not "minus".
   out = out.replace(/[ \t]+[-–—][ \t]+/g, ', ');
-  out = ratios(out);
-  // Slashes between words: unit pairs read "per", alternatives read "or".
+  out = ratios(out, lang);
+  // Slashes between words: unit pairs read "per" / "por", alternatives read "or" / "ou".
   // Numeric forms such as 3/5 or 24/7 are left for the pronunciation stage.
-  out = out.replace(/\b[A-Za-z][\w-]*(?:\/[A-Za-z][\w-]*)+/g, slash);
-  out = out.replace(/(\d)\s*\/\s*([A-Za-z]+)\b/g, (m, n, unit) =>
-    PER[unit.toLowerCase()] ? n + ' per ' + PER[unit.toLowerCase()] : m
-  );
-  out = out.replace(/\bw\/\s*/gi, 'with ');
+  if (lang === 'en') {
+    out = out.replace(/\b[A-Za-z][\w-]*(?:\/[A-Za-z][\w-]*)+/g, m => slash(m, 'en'));
+    out = out.replace(/(\d)\s*\/\s*([A-Za-z]+)\b/g, (m, n, unit) =>
+      PER[unit.toLowerCase()] ? n + ' per ' + PER[unit.toLowerCase()] : m
+    );
+    out = out.replace(/\bw\/\s*/gi, 'with ');
+  } else if (lang === 'pt') {
+    out = out.replace(/(?<![\p{L}\p{N}_-])[\p{L}][\p{L}\p{N}_-]*(?:\/[\p{L}][\p{L}\p{N}_-]*)+/gu, m => slash(m, 'pt'));
+    out = out.replace(/(\d)\s*\/\s*([\p{L}]+)(?![\p{L}\p{N}_])/gu, (m, n, unit) =>
+      PER_PT[unit.toLowerCase()] ? n + ' por ' + PER_PT[unit.toLowerCase()] : m
+    );
+  }
   // Tidy pauses created above.
   out = out
     .replace(/[ \t]+,/g, ',')
@@ -238,11 +299,13 @@ function speakable(text) {
 // merged up to `second` characters for the second unit and `limit` after that, so a pause can only
 // fall between units, never inside one.
 const BREAK = /[.!?](?=\s)|\n|[,;:](?= )|\s(?=(?:and|but|so|because|which|while|then|or|when|where|if|with)\s)/g;
-function speechUnits(text, limit = 160, { first = 50, second = 120 } = {}) {
+const BREAK_PT = /[.!?](?=\s)|\n|[,;:](?= )|\s(?=(?:e|mas|porque|que|enquanto|então|ou|quando|onde|se|com)\s)/gi;
+function speechUnits(text, limit = 160, { first = 50, second = 120, language = 'en' } = {}) {
   const clean = String(text).trim();
   if (!clean) return [];
   if (clean.length <= first) return [clean];
-  const cuts = [...clean.slice(0, 91).matchAll(BREAK)]
+  const brk = normLang(language) === 'pt' ? BREAK_PT : BREAK;
+  const cuts = [...clean.slice(0, 91).matchAll(brk)]
     .map(m => ({ end: /[.!?,;:]/.test(m[0]) ? m.index + 1 : m.index, resume: m.index + 1 }))
     .filter(c => c.end >= 15);
   const cut = cuts.filter(c => c.end <= first).pop() || cuts[0];
@@ -356,22 +419,98 @@ const FILE_RE = new RegExp('\\.(' + EXTENSIONS + ')$', 'i');
 const COMMAND_RE =
   /^(?:npm|npx|pnpm|yarn|pip|pip3|python|python3|py|node|git|gh|curl|wget|sudo|powershell|pwsh|cmd|cd|ls|dir|rm|del|mkdir|cat|type|echo|docker|make|winget|choco|code|claude|set|export)\b/i;
 const CODE_ON_SCREEN = 'Code on screen.';
+const COPY = {
+  en: {
+    codeOnScreen: 'Code on screen.',
+    changesOnScreen: 'Changes on screen.',
+    dataOnScreen: 'Data on screen.',
+    replyOnScreen: 'The reply is on screen.',
+    fullReplyOnScreen: 'Full reply on screen.',
+    aLink: 'a link',
+    aFolder: 'a folder',
+    homeFolder: 'your home folder',
+    dot: 'dot',
+    theCodeOnScreen: 'the code on screen',
+    theCommandOnScreen: 'the command on screen',
+    theProgCommand: p => 'the ' + p + ' command',
+    aCommandOnScreen: 'A command on screen.',
+    aProgCommand: p => 'A ' + p + ' command.',
+    commands: 'Commands',
+    commandsFor: list => 'Commands for ' + list,
+    and: 'and',
+    more: n => count(n, 'en') + ' more',
+    oneLine: 'one line',
+    lines: n => count(n, 'en') + ' lines',
+    listOf: n => 'A list of ' + (n === 1 ? 'one item' : count(n, 'en') + ' items') + '.',
+    dataLabel: 'Data',
+    dataWith: (label, list) => label + ' with ' + list + '.',
+    emptyData: 'Empty data.',
+    settingsWith: (head, list) => head + ', with ' + list + '.',
+    added: n => lineCount(n, 'en') + ' added',
+    removed: n => lineCount(n, 'en') + ' removed',
+    changesTo: list => 'Changes to ' + list,
+    changesToFiles: n => 'Changes to ' + n + ' files',
+    textOnScreen: 'Text on screen',
+    outputOnScreen: 'Output on screen',
+    codeBlock: (lang, lc, names) =>
+      (lang ? lang + ' code' : 'Code') + ', ' + lc + (names ? ', defining ' + names : '') + '.'
+  },
+  pt: {
+    codeOnScreen: 'Código na tela.',
+    changesOnScreen: 'Alterações na tela.',
+    dataOnScreen: 'Dados na tela.',
+    replyOnScreen: 'A resposta está na tela.',
+    fullReplyOnScreen: 'Resposta completa na tela.',
+    aLink: 'um link',
+    aFolder: 'uma pasta',
+    homeFolder: 'sua pasta pessoal',
+    dot: 'ponto',
+    theCodeOnScreen: 'o código na tela',
+    theCommandOnScreen: 'o comando na tela',
+    theProgCommand: p => 'o comando ' + p,
+    aCommandOnScreen: 'Um comando na tela.',
+    aProgCommand: p => 'Um comando ' + p + '.',
+    commands: 'Comandos',
+    commandsFor: list => 'Comandos de ' + list,
+    and: 'e',
+    more: n => 'mais ' + count(n, 'pt'),
+    oneLine: 'uma linha',
+    lines: n => count(n, 'pt') + ' linhas',
+    listOf: n => 'Uma lista com ' + (n === 1 ? 'um item' : count(n, 'pt') + ' itens') + '.',
+    dataLabel: 'Dados',
+    dataWith: (label, list) => label + ' com ' + list + '.',
+    emptyData: 'Dados vazios.',
+    settingsWith: (head, list) => head + ', com ' + list + '.',
+    added: n => lineCount(n, 'pt') + ' adicionadas',
+    removed: n => lineCount(n, 'pt') + ' removidas',
+    changesTo: list => 'Alterações em ' + list,
+    changesToFiles: n => 'Alterações em ' + n + ' arquivos',
+    textOnScreen: 'Texto na tela',
+    outputOnScreen: 'Saída na tela',
+    codeBlock: (lang, lc, names) =>
+      (lang ? 'Código ' + lang : 'Código') + ', ' + lc + (names ? ', definindo ' + names : '') + '.'
+  }
+};
+function copyFor(language) {
+  return COPY[normLang(language)] || COPY.en;
+}
 // "src/pc/reply-text.cjs" -> "reply text dot cjs"; "C:\Users\ASUS\Desktop" -> "Desktop".
-function fileName(path) {
+function fileName(path, language = 'en') {
+  const c = copyFor(language);
   const parts = String(path)
     .replace(/[\\/]+$/, '')
     .split(/[\\/]+/)
     .filter(Boolean);
   let name = parts.at(-1) || '';
-  if (!name || /^[A-Za-z]:$/.test(name)) return 'a folder';
-  name = name.replace(/^~$/, 'your home folder');
+  if (!name || /^[A-Za-z]:$/.test(name)) return c.aFolder;
+  name = name.replace(/^~$/, c.homeFolder);
   const ext = FILE_RE.exec(name);
   const base = ext ? name.slice(0, -ext[0].length) : name;
   const spoken = base
     .replace(/[-_.]+/g, ' ')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .trim();
-  return ext ? (spoken ? spoken + ' dot ' : 'dot ') + ext[1].toLowerCase() : spoken || 'a folder';
+  return ext ? (spoken ? spoken + ' ' + c.dot + ' ' : c.dot + ' ') + ext[1].toLowerCase() : spoken || c.aFolder;
 }
 // Code, diffs, commands and data in a reply are described in a few words instead of being read: what it is, how big
 // it is, and what it names. Built from the text alone (no model), so the same block is always described the same way.
@@ -461,17 +600,35 @@ function speakName(name) {
     .trim()
     .toLowerCase();
 }
-function listOf(items, more = 0) {
-  const all = more > 0 ? [...items, count(more) + ' more'] : items;
-  return all.length <= 1 ? all.join('') : all.slice(0, -1).join(', ') + ' and ' + all.at(-1);
+function listOf(items, more = 0, language = 'en') {
+  const c = copyFor(language);
+  const all = more > 0 ? [...items, c.more(more)] : items;
+  return all.length <= 1 ? all.join('') : all.slice(0, -1).join(', ') + ' ' + c.and + ' ' + all.at(-1);
 }
 // Small counts are said as words, so "2 lines added, one line removed" reads evenly.
 const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
-function count(n) {
-  return WORDS[n] || String(n);
+const WORDS_PT = [
+  'zero',
+  'um',
+  'dois',
+  'três',
+  'quatro',
+  'cinco',
+  'seis',
+  'sete',
+  'oito',
+  'nove',
+  'dez',
+  'onze',
+  'doze'
+];
+function count(n, language = 'en') {
+  const words = normLang(language) === 'pt' ? WORDS_PT : WORDS;
+  return words[n] || String(n);
 }
-function lineCount(n) {
-  return n === 1 ? 'one line' : count(n) + ' lines';
+function lineCount(n, language = 'en') {
+  const c = copyFor(language);
+  return n === 1 ? c.oneLine : c.lines(n);
 }
 function nonEmpty(body) {
   return body.split('\n').filter(line => line.trim());
@@ -540,80 +697,84 @@ function programOf(line) {
       .split(/\s+/)[0] || '';
   return /^[.\\/]/.test(word) ? null : sayCmdlets(word.replace(/\.exe$/i, ''));
 }
-function describeCommands(lines) {
+function describeCommands(lines, language = 'en') {
+  const c = copyFor(language);
   const commands = lines.filter(line => !/^\s*(?:#|::|REM\b|\/\/)/i.test(line));
   if (commands.length === 1) {
     const plain = plainCommand(commands[0]);
     if (plain) return plain + '.';
   }
   const programs = [...new Set(commands.map(programOf).filter(Boolean))];
-  if (commands.length === 1) return programs[0] ? 'A ' + programs[0] + ' command.' : 'A command on screen.';
+  if (commands.length === 1) return programs[0] ? c.aProgCommand(programs[0]) : c.aCommandOnScreen;
   return (
-    (programs.length && programs.length <= 3 ? 'Commands for ' + listOf(programs) : 'Commands') +
+    (programs.length && programs.length <= 3 ? c.commandsFor(listOf(programs, 0, language)) : c.commands) +
     ', ' +
-    lineCount(commands.length) +
+    lineCount(commands.length, language) +
     '.'
   );
 }
-function describeData(body, label = 'Data') {
+function describeData(body, label, language = 'en') {
+  const c = copyFor(language);
+  const name = label || c.dataLabel;
   let value;
   try {
     value = JSON.parse(body);
   } catch {
     value = undefined;
   }
-  if (Array.isArray(value))
-    return 'A list of ' + (value.length === 1 ? 'one item' : count(value.length) + ' items') + '.';
+  if (Array.isArray(value)) return c.listOf(value.length);
   if (value && typeof value === 'object') {
     const keys = Object.keys(value);
     return keys.length
-      ? label + ' with ' + listOf(keys.slice(0, 3).map(speakName), keys.length - 3) + '.'
-      : 'Empty data.';
+      ? c.dataWith(name, listOf(keys.slice(0, 3).map(speakName), keys.length - 3, language))
+      : c.emptyData;
   }
-  return label + ', ' + lineCount(nonEmpty(body).length) + '.';
+  return name + ', ' + lineCount(nonEmpty(body).length, language) + '.';
 }
-function describeSettings(body, label) {
+function describeSettings(body, label, language = 'en') {
+  const c = copyFor(language);
   const keys = [...new Set([...body.matchAll(/^([A-Za-z_][\w.-]*)\s*[:=]/gm)].map(m => m[1]))];
-  const head = label + ', ' + lineCount(nonEmpty(body).length);
-  return keys.length ? head + ', with ' + listOf(keys.slice(0, 3).map(speakName), keys.length - 3) + '.' : head + '.';
+  const head = label + ', ' + lineCount(nonEmpty(body).length, language);
+  return keys.length
+    ? c.settingsWith(head, listOf(keys.slice(0, 3).map(speakName), keys.length - 3, language))
+    : head + '.';
 }
-function describeDiff(body, fileName) {
+function describeDiff(body, fnFileName, language = 'en') {
+  const c = copyFor(language);
   const files = [];
   for (const m of body.matchAll(/^(?:\+\+\+ (?:b\/)?|diff --git a\/\S+ b\/)(\S.*?)\s*$/gm))
     if (!/^\/dev\/null$/.test(m[1])) {
-      const name = fileName(m[1].replace(/^b\//, ''));
+      const name = fnFileName(m[1].replace(/^b\//, ''), language);
       if (!files.includes(name)) files.push(name);
     }
   const added = (body.match(/^\+(?!\+\+ )/gm) || []).length,
     removed = (body.match(/^-(?!-- )/gm) || []).length;
   const counts =
-    added || removed
-      ? [added ? lineCount(added) + ' added' : '', removed ? lineCount(removed) + ' removed' : '']
-          .filter(Boolean)
-          .join(', ')
-      : '';
+    added || removed ? [added ? c.added(added) : '', removed ? c.removed(removed) : ''].filter(Boolean).join(', ') : '';
   const what = !files.length
-    ? 'Changes on screen'
+    ? c.changesOnScreen.replace(/\.$/, '')
     : files.length <= 3
-      ? 'Changes to ' + listOf(files)
-      : 'Changes to ' + files.length + ' files';
+      ? c.changesTo(listOf(files, 0, language))
+      : c.changesToFiles(files.length);
   return what + (counts ? ': ' + counts : '') + '.';
 }
 function looksLikeDiff(body) {
   return (/^(?:\+\+\+|---) \S/m.test(body) && /^@@ /m.test(body)) || /^diff --git /m.test(body);
 }
 // One fenced block (its info string and body) in a few words.
-function describeBlock(info, body, fileName) {
+function describeBlock(info, body, fnFileName = fileName, language = 'en') {
+  const c = copyFor(language);
   const tag = String(info || '')
     .trim()
     .split(/[\s{,]/)[0]
     .toLowerCase()
     .replace(/^\./, '');
   const lines = nonEmpty(body);
-  if (!lines.length) return 'Code on screen.';
-  if (tag === 'diff' || tag === 'patch' || (!tag && looksLikeDiff(body))) return describeDiff(body, fileName);
+  if (!lines.length) return c.codeOnScreen;
+  if (tag === 'diff' || tag === 'patch' || (!tag && looksLikeDiff(body)))
+    return describeDiff(body, fnFileName, language);
   if (SHELLS.has(tag) || (!tag && lines.every(line => COMMAND_START.test(line.trim()) || /^\s*#/.test(line))))
-    return describeCommands(lines);
+    return describeCommands(lines, language);
   if (
     /^json[c5]?$/.test(tag) ||
     (!tag &&
@@ -627,23 +788,23 @@ function describeBlock(info, body, fileName) {
         }
       })())
   )
-    return describeData(body);
-  if (SETTINGS[tag]) return describeSettings(body, SETTINGS[tag]);
+    return describeData(body, null, language);
+  if (SETTINGS[tag]) return describeSettings(body, SETTINGS[tag], language);
   if (TEXT.has(tag))
-    return (tag === 'md' || tag === 'markdown' ? 'Text' : 'Output') + ' on screen, ' + lineCount(lines.length) + '.';
+    return (
+      (tag === 'md' || tag === 'markdown' ? c.textOnScreen : c.outputOnScreen) +
+      ', ' +
+      lineCount(lines.length, language) +
+      '.'
+    );
   // A tag this list doesn't know ("elixir") is said as the language's name.
-  const language =
+  const progLang =
     LANGUAGES[tag] ||
     (/^[a-z][a-z0-9+#]{0,14}$/.test(tag) ? tag[0].toUpperCase() + tag.slice(1) : null) ||
     guessLanguage(body);
   const names = definedNames(body);
-  return (
-    (language ? language + ' code' : 'Code') +
-    ', ' +
-    lineCount(lines.length) +
-    (names.length ? ', defining ' + listOf(names.slice(0, 3).map(speakName), names.length - 3) : '') +
-    '.'
-  );
+  const defined = names.length ? listOf(names.slice(0, 3).map(speakName), names.length - 3, language) : '';
+  return c.codeBlock(progLang, lineCount(lines.length, language), defined);
 }
 
 // A path has a drive (C:\...), is a network path (\server\...), starts with ~ . or /, has a file extension, or has
@@ -658,23 +819,24 @@ function isPath(text) {
   return FILE_RE.test(t) && /^[\w.-]+$/.test(t) && /[A-Za-z]/.test(t.replace(FILE_RE, ''));
 }
 // What an inline `span` is said as.
-function spanSpeech(inner) {
+function spanSpeech(inner, language = 'en') {
+  const c = copyFor(language);
   const t = inner.trim();
   if (!t) return '';
   if (COMMAND_RE.test(t) && /\s|^(?:npm|npx|git|node|python|pip)$/i.test(t)) {
     const plain = plainCommand(t),
       program = programOf(t);
-    return plain || (program ? 'the ' + program + ' command' : 'the command on screen');
+    return plain || (program ? c.theProgCommand(program) : c.theCommandOnScreen);
   }
-  if (isPath(t)) return fileName(t);
-  if (/^[A-Za-z0-9][A-Za-z0-9 '’-]*$/.test(t)) return t;
+  if (isPath(t)) return fileName(t, language);
+  if (/^[\p{L}\p{N}][\p{L}\p{N} '’-]*$/u.test(t)) return t;
   if (/^[A-Za-z0-9]+(?:\+[A-Za-z0-9]+)+$/.test(t)) return t.replace(/\+/g, ' ');
-  if (/^[A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)*$/.test(t)) return t.replace(/\./g, ' dot ').replace(/_/g, ' ');
-  return 'the code on screen';
+  if (/^[A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)*$/.test(t)) return t.replace(/\./g, ' ' + c.dot + ' ').replace(/_/g, ' ');
+  return c.theCodeOnScreen;
 }
 // Each fenced block becomes its description. A fence that is never closed (a reply cut short, or a stray ```) runs
 // only to the next blank line, so the prose after it is still read.
-function describeFences(text, keep) {
+function describeFences(text, keep, language = 'en') {
   const lines = text.split('\n'),
     out = [];
   for (let i = 0; i < lines.length; i++) {
@@ -691,7 +853,7 @@ function describeFences(text, keep) {
       end = lines.findIndex((line, j) => j > i && !line.trim());
       if (end < 0) end = lines.length;
     }
-    out.push(keep(describeBlock(open[2], lines.slice(i + 1, end).join('\n'), fileName)));
+    out.push(keep(describeBlock(open[2], lines.slice(i + 1, end).join('\n'), fileName, language)));
     i = closed ? end : end - 1;
   }
   return out.join('\n');
@@ -699,7 +861,8 @@ function describeFences(text, keep) {
 // Bare paths and file names in prose.
 const PATH_IN_TEXT =
   /(?:^|(?<=[\s(["'“]))(?:[A-Za-z]:[\\/][^\s"'<>|)\]]*|\\\\[^\s"'<>|)\]]+|(?:~|\.{1,2})?\/?(?:[\w.-]+[\\/])+[\w.-]+[\\/]?|[\w-]+(?:\.[\w-]+)*\.[A-Za-z0-9]{1,5})(?=$|[\s)\]"'”,;:!?]|\.(?:\s|$))/g;
-function softenReply(raw) {
+function softenReply(raw, { language = 'en' } = {}) {
+  const c = copyFor(language);
   let out = String(raw ?? '').replace(/\r\n?/g, '\n');
   // Each description is kept as it is by the steps below (it is already speech).
   const said = new Set(),
@@ -707,20 +870,20 @@ function softenReply(raw) {
       said.add(text);
       return text;
     };
-  out = describeFences(out, block => describe(block));
+  out = describeFences(out, block => describe(block), language);
   out = out.replace(
     /(^|\n)((?:(?:\+\+\+|---) [^\n]*\n)+(?:@@[^\n]*\n)?(?:[ +\-@][^\n]*(?:\n|$))*)/g,
-    (m, lead, diff) => lead + describe(describeDiff(diff, fileName)) + '\n'
+    (m, lead, diff) => lead + describe(describeDiff(diff, fileName, language)) + '\n'
   );
-  out = out.replace(/\bhttps?:\/\/[^\s)>\]"']+|\bwww\.[^\s)>\]"']+/gi, 'a link');
-  out = out.replace(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, (m, ticks, inner) => spanSpeech(inner));
+  out = out.replace(/\bhttps?:\/\/[^\s)>\]"']+|\bwww\.[^\s)>\]"']+/gi, c.aLink);
+  out = out.replace(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, (m, ticks, inner) => spanSpeech(inner, language));
   // A backtick left over in prose ("type ``` to open a block") is not code: drop it rather than silence the line.
   out = out.replace(/`+/g, '');
   // A path followed by punctuation keeps it out of the path ("... docs/GUIDE.md.", "C:\x\a.json, then").
   out = out.replace(PATH_IN_TEXT, m => {
     const end = /[.,;:!?]+$/.exec(m)?.[0] || '',
       core = m.slice(0, m.length - end.length);
-    return isPath(core) ? fileName(core) + end : isPath(m) ? fileName(m) : m;
+    return isPath(core) ? fileName(core, language) + end : isPath(m) ? fileName(m, language) : m;
   });
   // A function named in prose ("call parse_log() first") is said as its name.
   out = out.replace(
@@ -731,53 +894,66 @@ function softenReply(raw) {
     .split('\n')
     .map(line => {
       const trimmed = line.trim();
-      if (!trimmed || trimmed === CODE_ON_SCREEN || said.has(trimmed)) return line;
+      if (!trimmed || trimmed === c.codeOnScreen || said.has(trimmed)) return line;
       if (/^[{[]/.test(trimmed)) {
         try {
           JSON.parse(trimmed);
-          return describeData(trimmed);
+          return describeData(trimmed, null, language);
         } catch {}
       }
       const kind = classify(trimmed.replace(/^\s*(?:[-*+•]|\d{1,3}[.)])\s+/, ''));
-      return kind === 'json' ? 'Data on screen.' : kind ? CODE_ON_SCREEN : line;
+      return kind === 'json' ? c.dataOnScreen : kind ? c.codeOnScreen : line;
     })
     .join('\n');
+  const placeholderRe = new RegExp(
+    '(?:(' +
+      [c.codeOnScreen, c.changesOnScreen, c.dataOnScreen].map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') +
+      ')\\s*\\n?\\s*)(?:\\1\\s*\\n?\\s*)+',
+    'g'
+  );
   // One placeholder for a run of them.
-  return out
-    .replace(/(?:(Code on screen\.|Changes on screen\.|Data on screen\.)\s*\n?\s*)(?:\1\s*\n?\s*)+/g, '$1\n')
-    .replace(/\n{3,}/g, '\n\n');
+  return out.replace(placeholderRe, '$1\n').replace(/\n{3,}/g, '\n\n');
+}
+
+function isPlaceholderOnly(text, c) {
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const one = '(?:' + [c.codeOnScreen, c.changesOnScreen, c.dataOnScreen].map(esc).join('|') + ')';
+  return new RegExp('^(?:' + one + '\\s*)+$').test(text);
 }
 
 // What is read aloud for a reply: the reply with code, paths, links and data rewritten (softenReply). With an
 // opening limit only its first paragraph is read (up to `sentences` / `chars`), with "Full reply on screen." when
 // anything was left out; without a limit, the whole reply. "The reply is on screen." when nothing can be said.
-function spokenReply(raw, { sentences = 0, chars = 0 } = {}) {
-  if (!(sentences > 0) && !(chars > 0)) return prepareReply(raw);
+function spokenReply(raw, { sentences = 0, chars = 0, language = 'en' } = {}) {
+  const c = copyFor(language);
+  if (!(sentences > 0) && !(chars > 0)) return prepareReply(raw, { language });
   // An empty reply, or one with nothing that can be said, is silent in both modes.
-  if (typeof raw !== 'string' || !speakable(softenReply(raw))) return prepareReply(raw);
-  const soft = softenReply(raw),
+  if (typeof raw !== 'string' || !speakable(softenReply(raw, { language }), { language }))
+    return prepareReply(raw, { language });
+  const soft = softenReply(raw, { language }),
     opening = spokenOpening(soft, { sentences, chars });
   let cut = opening.cut;
   const kept = [];
   for (const sentence of opening.text.split(/(?<=[.!?])\s+/).filter(Boolean)) {
-    const prepared = prepareReply(sentence);
+    const prepared = prepareReply(sentence, { language });
     if (prepared.ok) kept.push(prepared.text);
     else cut = true;
   }
-  if (!kept.length || kept.every(t => /^(?:Code|Changes|Data) on screen\.$/.test(t)))
-    return { ok: true, text: 'The reply is on screen.', opening: true };
-  return { ok: true, text: kept.join(' ') + (cut ? ' Full reply on screen.' : ''), opening: true };
+  if (!kept.length || kept.every(t => isPlaceholderOnly(t, c)))
+    return { ok: true, text: c.replyOnScreen, opening: true };
+  return { ok: true, text: kept.join(' ') + (cut ? ' ' + c.fullReplyOnScreen : ''), opening: true };
 }
 
-function prepareReply(value) {
+function prepareReply(value, { language = 'en' } = {}) {
+  const c = copyFor(language);
   if (typeof value !== 'string' || !value.trim()) return { ok: false, reason: 'display_only', detail: 'empty' };
-  let text = speakable(softenReply(value));
+  let text = speakable(softenReply(value, { language }), { language });
   if (!text) return { ok: false, reason: 'display_only', detail: 'empty' };
-  if (/^(?:(?:Code|Changes|Data) on screen\.\s*)+$/.test(text)) return { ok: true, text: 'The reply is on screen.' };
+  if (isPlaceholderOnly(text, c)) return { ok: true, text: c.replyOnScreen };
   // A very long reply is read up to MAX_SPOKEN characters, ending at a sentence, rather than not at all.
   if (text.length > MAX_SPOKEN) {
     const cut = text.slice(0, MAX_SPOKEN).search(/[.!?](?=\s)(?![\s\S]*[.!?]\s)/);
-    text = text.slice(0, cut > 0 ? cut + 1 : MAX_SPOKEN).trim() + ' Full reply on screen.';
+    text = text.slice(0, cut > 0 ? cut + 1 : MAX_SPOKEN).trim() + ' ' + c.fullReplyOnScreen;
   }
   return { ok: true, text };
 }
